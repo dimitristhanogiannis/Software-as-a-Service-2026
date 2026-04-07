@@ -1,0 +1,30 @@
+services:
+  core-db:
+    image: postgres:16-alpine
+    container_name: saasplug-core-db
+    environment:
+      POSTGRES_DB: saasplug_core
+      POSTGRES_USER: saasplug
+      POSTGRES_PASSWORD: saasplug
+    ports:
+      - "55432:5432"
+    volumes:
+      - ./database/core/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - core-db-data:/var/lib/postgresql/data
+
+  logs-db:
+    image: postgres:16-alpine
+    container_name: saasplug-logs-db
+    environment:
+      POSTGRES_DB: saasplug_logs
+      POSTGRES_USER: saasplug
+      POSTGRES_PASSWORD: saasplug
+    ports:
+      - "55433:5432"
+    volumes:
+      - ./database/logs/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - logs-db-data:/var/lib/postgresql/data
+
+volumes:
+  core-db-data:
+  logs-db-data:
