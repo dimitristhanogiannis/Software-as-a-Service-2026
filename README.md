@@ -17,7 +17,7 @@
 
 ## Προτεινόμενη Αρχιτεκτονική
 
-Η λύση σπάει σε 15 λογικά microservices, γιατί το νέο project έχει σαφώς περισσότερες ευθύνες από το προηγούμενο μονολιθικό `ChargePilot`.
+Η λύση σπάει σε 15 λογικά microservices, γιατί το νέο project έχει σαφώς περισσότερες ευθύνες από το προηγούμενο  `Softeng Project`.
 
 1. `microservice01`: API Gateway
 2. `microservice02`: Identity and Access
