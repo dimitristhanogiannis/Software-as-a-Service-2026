@@ -1,0 +1,609 @@
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
+
+PORT = int(os.getenv("PORT", "8080"))
+TIMEOUT_SECONDS = float(os.getenv("PROVIDER_TIMEOUT_SECONDS", "10"))
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "60"))
+SOFTLAB_API_KEY = os.getenv("SOFTLAB_API_KEY", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+PROVIDERS = {
+    "redPlug": {
+        "base_url": os.getenv(
+            "REDPLUG_API_URL",
+            "https://davinci.softlab.ntua.gr/saas26/redPlug/api",
+        ).rstrip("/"),
+        "list_path": "/points",
+    },
+    "greenPlug": {
+        "base_url": os.getenv(
+            "GREENPLUG_API_URL",
+            "https://davinci.softlab.ntua.gr/saas26/greenPlug/api",
+        ).rstrip("/"),
+        "list_path": "/chargingPoints",
+    },
+    "bluePlug": {
+        "base_url": os.getenv(
+            "BLUEPLUG_API_URL",
+            "https://davinci.softlab.ntua.gr/saas26/bluePlug/api",
+        ).rstrip("/"),
+        "list_path": "/locations",
+    },
+}
+
+PROVIDER_ENDPOINTS = {
+    "redPlug": {"list_path": "/points"},
+    "greenPlug": {"list_path": "/chargingPoints"},
+    "bluePlug": {"list_path": "/locations"},
+}
+
+
+class ApiError(Exception):
+    def __init__(self, status_code: int, message: str, details: Any | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+        self.details = details
+
+
+def db_connect():
+    if not DATABASE_URL:
+        return None
+    if psycopg is None or dict_row is None:
+        print("Warning: psycopg is not installed; running without CPI DB integration")
+        return None
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def load_provider_configs() -> dict[str, dict[str, Any]]:
+    configs = {
+        provider: {
+            "base_url": config["base_url"],
+            "api_key": SOFTLAB_API_KEY,
+            "auth_type": "Bearer",
+            "is_active": True,
+            "list_path": PROVIDER_ENDPOINTS[provider]["list_path"],
+        }
+        for provider, config in PROVIDERS.items()
+    }
+
+    try:
+        connection = db_connect()
+        if connection is None:
+            return configs
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT provider_name, base_url, api_key, auth_type, is_active
+                    FROM provider_config
+                    WHERE is_active = TRUE
+                    """
+                )
+                rows = cursor.fetchall()
+    except psycopg.Error as exc:
+        print(f"Warning: could not load provider_config from DB: {exc}")
+        return configs
+
+    db_configs: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        provider = row["provider_name"]
+        if provider not in PROVIDER_ENDPOINTS:
+            continue
+        db_configs[provider] = {
+            "base_url": row["base_url"].rstrip("/"),
+            "api_key": row["api_key"] or SOFTLAB_API_KEY,
+            "auth_type": row["auth_type"] or "Bearer",
+            "is_active": row["is_active"],
+            "list_path": PROVIDER_ENDPOINTS[provider]["list_path"],
+        }
+    return db_configs or configs
+
+
+def get_provider_config(provider: str) -> dict[str, Any]:
+    configs = load_provider_configs()
+    if provider not in configs:
+        raise ApiError(400, f"Unknown or inactive provider: {provider}")
+    return configs[provider]
+
+
+def update_provider_last_checked(provider: str) -> None:
+    try:
+        connection = db_connect()
+        if connection is None:
+            return
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE provider_config
+                    SET last_checked_at = CURRENT_TIMESTAMP
+                    WHERE provider_name = %s
+                    """,
+                    (provider,),
+                )
+    except psycopg.Error as exc:
+        print(f"Warning: could not update provider last_checked_at: {exc}")
+
+
+def parse_timestamp(value: Any) -> Any:
+    if not value:
+        return None
+    return value
+
+
+def cache_points(points: list[dict[str, Any]], raw_points_by_id: dict[str, Any]) -> None:
+    if not points:
+        return
+    try:
+        connection = db_connect()
+        if connection is None:
+            return
+        with connection:
+            with connection.cursor() as cursor:
+                for point in points:
+                    saasplug_id = point["saasPlugId"]
+                    cursor.execute(
+                        """
+                        INSERT INTO cached_point(
+                            pointid,
+                            provider_name,
+                            saasplug_id,
+                            status,
+                            lon,
+                            lat,
+                            cap,
+                            price_per_kwh,
+                            connector_type,
+                            location_name,
+                            address,
+                            reservation_end_time,
+                            cached_at,
+                            raw_payload
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s)
+                        ON CONFLICT (provider_name, pointid) DO UPDATE
+                        SET
+                            saasplug_id = EXCLUDED.saasplug_id,
+                            status = EXCLUDED.status,
+                            lon = EXCLUDED.lon,
+                            lat = EXCLUDED.lat,
+                            cap = EXCLUDED.cap,
+                            price_per_kwh = EXCLUDED.price_per_kwh,
+                            connector_type = EXCLUDED.connector_type,
+                            location_name = EXCLUDED.location_name,
+                            address = EXCLUDED.address,
+                            reservation_end_time = EXCLUDED.reservation_end_time,
+                            cached_at = CURRENT_TIMESTAMP,
+                            raw_payload = EXCLUDED.raw_payload
+                        """,
+                        (
+                            str(point["originalId"]),
+                            point["provider"],
+                            saasplug_id,
+                            point["status"],
+                            point.get("longitude"),
+                            point.get("latitude"),
+                            point.get("capacity"),
+                            point.get("pricePerKwh"),
+                            point.get("connectorType"),
+                            point.get("locationName"),
+                            point.get("address"),
+                            parse_timestamp(point.get("reservationEndTime")),
+                            json.dumps(raw_points_by_id.get(saasplug_id), ensure_ascii=False),
+                        ),
+                    )
+    except psycopg.Error as exc:
+        print(f"Warning: could not cache points: {exc}")
+
+
+def cached_row_to_point(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "saasPlugId": row["saasplug_id"],
+        "originalId": int(row["pointid"]),
+        "provider": row["provider_name"],
+        "status": row["status"],
+        "pricePerKwh": float(row["price_per_kwh"]) if row["price_per_kwh"] is not None else None,
+        "capacity": row["cap"],
+        "longitude": float(row["lon"]) if row["lon"] is not None else None,
+        "latitude": float(row["lat"]) if row["lat"] is not None else None,
+        "connectorType": row["connector_type"],
+        "locationName": row["location_name"],
+        "address": row["address"],
+        "reservationEndTime": row["reservation_end_time"].isoformat() if row["reservation_end_time"] else None,
+    }
+
+
+def get_cached_points(provider_filter: str | None, status_filter: str | None) -> list[dict[str, Any]]:
+    try:
+        connection = db_connect()
+        if connection is None:
+            return []
+        clauses = ["cached_at >= CURRENT_TIMESTAMP - (%s * INTERVAL '1 second')"]
+        params: list[Any] = [CACHE_TTL_SECONDS]
+        if provider_filter:
+            clauses.append("provider_name = %s")
+            params.append(provider_filter)
+        if status_filter:
+            clauses.append("status = %s")
+            params.append(normalize_status(status_filter))
+        where = " AND ".join(clauses)
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT *
+                    FROM cached_point
+                    WHERE {where}
+                    ORDER BY provider_name, pointid
+                    """,
+                    params,
+                )
+                return [cached_row_to_point(row) for row in cursor.fetchall()]
+    except psycopg.Error as exc:
+        print(f"Warning: could not read cached points: {exc}")
+        return []
+
+
+def normalize_status(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return "UNKNOWN"
+    if any(term in raw for term in ("reserved", "held", "busy", "occupied", "unavailable")):
+        return "RESERVED"
+    if any(term in raw for term in ("available", "free", "idle", "open")):
+        return "AVAILABLE"
+    return "UNKNOWN"
+
+
+def make_saasplug_id(provider: str, original_id: Any) -> str:
+    return f"{provider}-{original_id}"
+
+
+def parse_saasplug_id(saasplug_id: str) -> tuple[str, int]:
+    provider, separator, original_id = saasplug_id.partition("-")
+    if not separator or provider not in PROVIDERS:
+        raise ApiError(400, "Invalid saasPlugId format")
+    try:
+        return provider, int(original_id)
+    except ValueError as exc:
+        raise ApiError(400, "Invalid saasPlugId point id") from exc
+
+
+def provider_headers() -> dict[str, str]:
+    return build_provider_headers(SOFTLAB_API_KEY, "Bearer")
+
+
+def build_provider_headers(api_key: str | None, auth_type: str | None) -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if api_key:
+        auth_value = api_key
+        if (auth_type or "").lower() == "bearer" and not auth_value.lower().startswith("bearer "):
+            auth_value = f"Bearer {auth_value}"
+        headers["authorization"] = auth_value
+    return headers
+
+
+def call_provider(provider: str, method: str, path: str, body: Any | None = None, query: dict[str, Any] | None = None) -> Any:
+    provider_config = get_provider_config(provider)
+    base_url = provider_config["base_url"]
+    url = f"{base_url}{path}"
+    if query:
+        url = f"{url}?{urlencode(query)}"
+
+    data = None
+    headers = build_provider_headers(provider_config.get("api_key"), provider_config.get("auth_type"))
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+
+    request = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            payload = response.read().decode("utf-8")
+            update_provider_last_checked(provider)
+            return json.loads(payload) if payload else None
+    except HTTPError as exc:
+        error_body = exc.read().decode("utf-8", errors="replace")
+        raise ApiError(
+            502,
+            f"{provider} returned HTTP {exc.code}",
+            {"provider": provider, "upstreamStatus": exc.code, "body": error_body},
+        ) from exc
+    except URLError as exc:
+        raise ApiError(
+            502,
+            f"Could not reach {provider}",
+            {"provider": provider, "reason": str(exc.reason)},
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise ApiError(502, f"{provider} returned invalid JSON") from exc
+
+
+def get_nested(data: dict[str, Any], *keys: str) -> Any:
+    current: Any = data
+    for key in keys:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
+
+
+def get_geo_pair(value: Any) -> tuple[Any | None, Any | None]:
+    if isinstance(value, list) and len(value) >= 2:
+        return value[0], value[1]
+    return None, None
+
+
+def normalize_point(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
+    if provider == "redPlug":
+        original_id = raw.get("pointid")
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "originalId": original_id,
+            "provider": provider,
+            "status": normalize_status(raw.get("status")),
+            "pricePerKwh": None,
+            "capacity": raw.get("cap"),
+            "longitude": raw.get("long"),
+            "latitude": raw.get("lat"),
+            "connectorType": raw.get("connector"),
+            "locationName": raw.get("locationName"),
+            "address": raw.get("address"),
+            "reservationEndTime": raw.get("reservationendtime"),
+        }
+
+    if provider == "greenPlug":
+        original_id = raw.get("id")
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "originalId": original_id,
+            "provider": provider,
+            "status": normalize_status(raw.get("state")),
+            "pricePerKwh": raw.get("kwhRateEur"),
+            "capacity": raw.get("cap"),
+            "longitude": get_nested(raw, "coords", "long"),
+            "latitude": get_nested(raw, "coords", "lat"),
+            "connectorType": raw.get("connector"),
+            "locationName": raw.get("locationName"),
+            "address": raw.get("address"),
+            "reservationEndTime": raw.get("reservedUntil"),
+        }
+
+    if provider == "bluePlug":
+        original_id = raw.get("chargerId")
+        longitude, latitude = get_geo_pair(raw.get("geo"))
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "originalId": original_id,
+            "provider": provider,
+            "status": normalize_status(raw.get("currentStatus")),
+            "pricePerKwh": raw.get("pricePerKwh"),
+            "capacity": raw.get("cap"),
+            "longitude": longitude,
+            "latitude": latitude,
+            "connectorType": raw.get("connector"),
+            "locationName": raw.get("locationName"),
+            "address": raw.get("address"),
+            "reservationEndTime": raw.get("reservationEnd"),
+        }
+
+    raise ApiError(400, f"Unknown provider: {provider}")
+
+
+def normalize_reservation(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
+    if provider == "redPlug":
+        original_id = raw.get("pointid")
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "status": normalize_status(raw.get("status")),
+            "reservationEndTime": raw.get("reservationendtime"),
+            "pricePerKwh": None,
+            "longitude": raw.get("long"),
+            "latitude": raw.get("lat"),
+            "costIncurred": None,
+        }
+
+    if provider == "greenPlug":
+        original_id = raw.get("id")
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "status": normalize_status(raw.get("state")),
+            "reservationEndTime": raw.get("reservedUntil"),
+            "pricePerKwh": raw.get("kwhRateEur"),
+            "longitude": get_nested(raw, "coords", "long"),
+            "latitude": get_nested(raw, "coords", "lat"),
+            "costIncurred": None,
+        }
+
+    if provider == "bluePlug":
+        original_id = raw.get("chargerId")
+        longitude, latitude = get_geo_pair(raw.get("geo"))
+        return {
+            "saasPlugId": make_saasplug_id(provider, original_id),
+            "status": normalize_status(raw.get("currentStatus")),
+            "reservationEndTime": raw.get("reservationEnd"),
+            "pricePerKwh": raw.get("pricePerKwh"),
+            "longitude": longitude,
+            "latitude": latitude,
+            "costIncurred": None,
+        }
+
+    raise ApiError(400, f"Unknown provider: {provider}")
+
+
+def list_points(provider_filter: str | None, status_filter: str | None) -> list[dict[str, Any]]:
+    cached_points = get_cached_points(provider_filter, status_filter)
+    if cached_points:
+        return cached_points
+
+    active_configs = load_provider_configs()
+    providers = [provider_filter] if provider_filter else list(active_configs)
+    if any(provider not in active_configs for provider in providers):
+        raise ApiError(400, "Invalid provider filter")
+
+    points: list[dict[str, Any]] = []
+    raw_points_by_id: dict[str, Any] = {}
+    for provider in providers:
+        raw_points = call_provider(provider, "GET", active_configs[provider]["list_path"])
+        if not isinstance(raw_points, list):
+            raise ApiError(502, f"{provider} list endpoint did not return an array")
+        normalized_points = [normalize_point(provider, point) for point in raw_points]
+        for normalized_point, raw_point in zip(normalized_points, raw_points):
+            raw_points_by_id[normalized_point["saasPlugId"]] = raw_point
+        points.extend(normalized_points)
+
+    cache_points(points, raw_points_by_id)
+
+    if status_filter:
+        normalized_filter = normalize_status(status_filter)
+        points = [point for point in points if point["status"] == normalized_filter]
+    return points
+
+
+def get_point(saasplug_id: str) -> dict[str, Any]:
+    provider, original_id = parse_saasplug_id(saasplug_id)
+    if provider == "redPlug":
+        raw = call_provider(provider, "GET", f"/point/{original_id}")
+    elif provider == "greenPlug":
+        raw = call_provider(provider, "GET", f"/chargingPoints/{original_id}")
+    else:
+        raw = call_provider(provider, "GET", f"/location/{original_id}/status")
+    point = normalize_point(provider, raw)
+    cache_points([point], {point["saasPlugId"]: raw})
+    return point
+
+
+def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
+    if duration_minutes < 1:
+        raise ApiError(400, "durationMinutes must be greater than zero")
+
+    provider, original_id = parse_saasplug_id(saasplug_id)
+    if provider == "redPlug":
+        raw = call_provider(provider, "POST", f"/reserve/{original_id}/{duration_minutes}")
+    elif provider == "greenPlug":
+        raw = call_provider(provider, "POST", f"/chargingPoints/{original_id}/reservations", {"duration": duration_minutes})
+    else:
+        raw = call_provider(provider, "POST", f"/location/{original_id}/hold", query={"minutes": duration_minutes})
+    response = normalize_reservation(provider, raw)
+    try:
+        refreshed_point = get_point(response["saasPlugId"])
+        response["status"] = refreshed_point["status"]
+        response["reservationEndTime"] = refreshed_point["reservationEndTime"] or response["reservationEndTime"]
+    except ApiError:
+        pass
+    return response
+
+
+class ChargingPointsHandler(BaseHTTPRequestHandler):
+    server_version = "saasPlugChargingPointsInterface/1.0"
+
+    def do_GET(self) -> None:
+        self.handle_request("GET")
+
+    def do_POST(self) -> None:
+        self.handle_request("POST")
+
+    def log_message(self, format: str, *args: Any) -> None:
+        print(f"{self.address_string()} - {format % args}")
+
+    def handle_request(self, method: str) -> None:
+        try:
+            parsed_url = urlparse(self.path)
+            path = parsed_url.path.rstrip("/") or "/"
+            query = parse_qs(parsed_url.query)
+
+            if method == "GET" and path in ("/health", "/api/v1/health"):
+                self.write_json(200, {"status": "ok"})
+                return
+
+            if method == "GET" and path == "/api/v1/providers":
+                providers = load_provider_configs()
+                self.write_json(
+                    200,
+                    [
+                        {
+                            "provider": provider,
+                            "baseUrl": config["base_url"],
+                            "authType": config["auth_type"],
+                            "isActive": config["is_active"],
+                        }
+                        for provider, config in providers.items()
+                    ],
+                )
+                return
+
+            if method == "GET" and path == "/api/v1/points":
+                provider = first_query_value(query, "provider")
+                status = first_query_value(query, "status")
+                self.write_json(200, list_points(provider, status))
+                return
+
+            if method == "GET" and path.startswith("/api/v1/points/"):
+                saasplug_id = path.removeprefix("/api/v1/points/")
+                self.write_json(200, get_point(saasplug_id))
+                return
+
+            if method == "POST" and path.startswith("/api/v1/points/") and path.endswith("/reserve"):
+                saasplug_id = path.removeprefix("/api/v1/points/").removesuffix("/reserve").rstrip("/")
+                body = self.read_json_body()
+                duration = int(body.get("durationMinutes", 60))
+                self.write_json(200, reserve_point(saasplug_id, duration))
+                return
+
+            self.write_json(404, {"error": "Not found"})
+        except ApiError as exc:
+            self.write_json(exc.status_code, {"error": exc.message, "details": exc.details})
+        except ValueError as exc:
+            self.write_json(400, {"error": str(exc)})
+        except Exception as exc:
+            self.write_json(500, {"error": "Internal server error", "details": str(exc)})
+
+    def read_json_body(self) -> dict[str, Any]:
+        content_length = int(self.headers.get("Content-Length", "0"))
+        if content_length == 0:
+            return {}
+        raw_body = self.rfile.read(content_length).decode("utf-8")
+        try:
+            body = json.loads(raw_body)
+        except json.JSONDecodeError as exc:
+            raise ApiError(400, "Invalid JSON request body") from exc
+        if not isinstance(body, dict):
+            raise ApiError(400, "JSON request body must be an object")
+        return body
+
+    def write_json(self, status_code: int, payload: Any) -> None:
+        response = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+def first_query_value(query: dict[str, list[str]], key: str) -> str | None:
+    values = query.get(key)
+    return values[0] if values else None
+
+
+def main() -> None:
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), ChargingPointsHandler)
+    print(f"Charging Points Interface listening on port {PORT}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

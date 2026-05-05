@@ -1,0 +1,147 @@
+openapi: 3.1.0
+info:
+  title: greenPlug API
+  version: 1.0.0
+  description: Provider-specific API contract for greenPlug.
+servers:
+  - url: https://davinci.softlab.ntua.gr/saas26/greenPlug/api
+paths:
+  /chargingPoints:
+    get:
+      tags: [greenPlug]
+      summary: List charging points
+      description: List all greenPlug charging points.
+      parameters:
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GreenPoint"
+  /chargingPoints/{pointid}:
+    get:
+      tags: [greenPlug]
+      summary: Get charging point
+      description: Get one greenPlug charging point by pointid.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GreenPoint"
+  /chargingPoints/{pointid}/reservations:
+    post:
+      tags: [greenPlug]
+      summary: Create reservation
+      description: Reserve a greenPlug charging point.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GreenReservationRequest"
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GreenReserveResponse"
+components:
+  schemas:
+    GreenPoint:
+      type: object
+      required: [id, providerName, state, kwhRateEur, cap, coords]
+      properties:
+        id:
+          type: integer
+        providerName:
+          type: string
+          const: greenPlug
+        state:
+          type: string
+        reservedUntil:
+          type:
+            - string
+            - "null"
+        kwhRateEur:
+          type: number
+        cap:
+          type: integer
+        connector:
+          type:
+            - string
+            - "null"
+        locationName:
+          type:
+            - string
+            - "null"
+        address:
+          type:
+            - string
+            - "null"
+        coords:
+          $ref: "#/components/schemas/GreenCoords"
+    GreenCoords:
+      type: object
+      required: [long, lat]
+      properties:
+        long:
+          type: number
+        lat:
+          type: number
+    GreenReservationRequest:
+      type: object
+      properties:
+        duration:
+          type: integer
+          minimum: 1
+          default: 60
+    GreenReserveResponse:
+      type: object
+      required: [id, providerName, state, reservedUntil, kwhRateEur, coords]
+      properties:
+        id:
+          type: integer
+        providerName:
+          type: string
+          const: greenPlug
+        state:
+          type: string
+        reservedUntil:
+          type: string
+        kwhRateEur:
+          type: number
+        coords:
+          $ref: "#/components/schemas/GreenCoords"

@@ -17,23 +17,19 @@
 
 ## Προτεινόμενη Αρχιτεκτονική
 
-Η λύση σπάει σε 15 λογικά microservices, γιατί το νέο project έχει σαφώς περισσότερες ευθύνες από το προηγούμενο  `Softeng Project`.
+Η υλοποίηση ακολουθεί το deployment/component diagram με σταθερούς
+`microserviceXX-name` φακέλους στο root. Ο κώδικας κάθε service μπαίνει
+στο υποφάκελο `backend/`, ώστε αργότερα να μπορούν να προστεθούν sibling
+φάκελοι όπως `frontend/`, `tests/` ή `docs/`.
 
-1. `microservice01`: API Gateway
-2. `microservice02`: Identity and Access
-3. `microservice03`: Provider Registry
-4. `microservice04`: Charging Point Catalog and Search
-5. `microservice05`: Status Ingestion
-6. `microservice06`: Reservation Orchestrator
-7. `microservice07`: redPlug Adapter
-8. `microservice08`: greenPlug Adapter
-9. `microservice09`: bluePlug Adapter
-10. `microservice10`: Event Log
-11. `microservice11`: Analytics and Reporting
-12. `microservice12`: Billing and Invoice
-13. `microservice13`: Payment Integration
-14. `microservice14`: Export and Notification
-15. `microservice15`: Operator Backoffice BFF
+Backend components:
+
+1. `microservice01-orchestrator/backend`: entry point/orchestration layer for the client UI
+2. `microservice02-identity/backend`: users, providers, operators, authentication data
+3. `microservice03-charging-points-interface/backend`: integration metadata for redPlug, greenPlug and bluePlug APIs
+4. `microservice04-search-points/backend`: charging point search/read model
+5. `microservice05-reservation/backend`: reservation requests and reservation status
+6. `microservice06-analytics-billing/backend`: analytics events, usage summaries and provider invoices
 
 ## Δομή Φακέλων
 
@@ -41,42 +37,53 @@
 saas26-26-1/
   architecture/             # component/deployment/database diagrams
   cli-client/               # CLI scope και smoke-test flow
-  database/
-    core/                   # transactional schema
-    logs/                   # append-only logs/event store
+  setup/
+    database/               # Docker Compose runtime for DB containers
   documentation/            # OpenAPI outline και παραδοχές
   front-end/                # portals/web app scope
-  microservice01..15/       # responsibilities per service
+  microserviceXX-name/
+    backend/                # backend implementation and owned DB init scripts
 ```
 
 ## Κύριες Σχεδιαστικές Αποφάσεις
 
-- Κρατάμε `transactional core DB` για providers, points, reservations, invoices, payments.
-- Κρατάμε ξεχωριστό `logs DB` για αναζητήσεις, views, reservation attempts, exports και audit trail.
+- Κρατάμε 5 business microservices και ένα orchestrator.
+- Κρατάμε database-per-backend για τα κύρια backend containers.
+- Κάθε DB έχει δικό της PostgreSQL container και δικό της schema init file κάτω από το owning backend.
 - Οι πάροχοι δεν μιλούν απευθείας με το core. Μπαίνουν μέσω provider-specific adapters.
 - Τα analytics παράγονται από τα logs και από billing snapshots, όχι από ad hoc queries πάνω στα operational tables.
 
 ## Παραδοτέα που προστέθηκαν
 
-- `compose.yml` για το database runtime scaffold
-- Database schema για `core` και `logs`
+- `setup/database/docker-compose.yml` για backend + database runtime scaffold
+- Database schema ανά backend service
 - UML class diagram για τη βάση
 - Component diagram για τα services
 - OpenAPI outline για τα βασικά endpoints
-- Αναλυτική περιγραφή ρόλου για κάθε `microserviceXX`
+- Αναλυτική περιγραφή ρόλου για κάθε named backend
 
 ## Local Runtime Skeleton
 
-Για να σηκωθούν οι δύο βάσεις:
+Για να σηκωθούν οι backend placeholder containers και οι πέντε βάσεις:
 
 ```bash
+cd setup/database
 docker compose up -d
 ```
 
 Services:
 
-- `core-db`: PostgreSQL για transactional data
-- `logs-db`: PostgreSQL για logs, analytics και exports
+- `orchestrator-backend`: public backend entry point
+- `identity-backend`: placeholder container for identity service code
+- `charging-points-interface-backend`: placeholder container for provider API integration code
+- `search-points-backend`: placeholder container for search service code
+- `reservation-backend`: placeholder container for reservation service code
+- `analytics-billing-backend`: placeholder container for analytics and billing service code
+- `identity-db`: PostgreSQL για identity/users/providers/operators
+- `charging-points-interface-db`: PostgreSQL για provider API metadata
+- `search-points-db`: PostgreSQL για search/read model data
+- `reservation-db`: PostgreSQL για reservations
+- `analytics-billing-db`: PostgreSQL για analytics events and billing
 
 ## Σημείωση για ξεχωριστή DB στα Logs
 
