@@ -32,7 +32,7 @@ It listens on port `8080` inside Docker and is exposed on host port `8083`
 for local testing.
 
 ```bash
-cd setup/database
+cd setup
 docker compose up -d charging-points-interface-backend
 ```
 

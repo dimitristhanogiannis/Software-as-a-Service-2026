@@ -37,7 +37,7 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ../../microservice01-orchestrator/backend:/app:ro
+      - ../microservice01-orchestrator/backend:/app:ro
     depends_on:
       identity-backend:
         condition: service_started
@@ -60,7 +60,7 @@ services:
     environment:
       DATABASE_URL: ${IDENTITY_DB_URL}
     volumes:
-      - ../../microservice02-identity/backend:/app:ro
+      - ../microservice02-identity/backend:/app:ro
     depends_on:
       identity-db:
         condition: service_healthy
@@ -68,7 +68,7 @@ services:
 
   charging-points-interface-backend:
     build:
-      context: ../../microservice03-charging-points-interface/backend
+      context: ../microservice03-charging-points-interface/backend
     container_name: saasplug-cpi-backend
     restart: unless-stopped
     environment:
@@ -100,7 +100,7 @@ services:
       CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
       ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
     volumes:
-      - ../../microservice04-search-points/backend:/app:ro
+      - ../microservice04-search-points/backend:/app:ro
     depends_on:
       search-points-db:
         condition: service_healthy
@@ -121,7 +121,7 @@ services:
       CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
       ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
     volumes:
-      - ../../microservice05-reservation/backend:/app:ro
+      - ../microservice05-reservation/backend:/app:ro
     depends_on:
       reservation-db:
         condition: service_healthy
@@ -140,7 +140,7 @@ services:
     environment:
       DATABASE_URL: ${ANALYTICS_DB_URL}
     volumes:
-      - ../../microservice06-analytics-billing/backend:/app:ro
+      - ../microservice06-analytics-billing/backend:/app:ro
     depends_on:
       analytics-billing-db:
         condition: service_healthy
@@ -165,7 +165,7 @@ services:
       - "5433:5432"
     volumes:
       - identity_db_data:/var/lib/postgresql/data
-      - ../../microservice02-identity/backend/database/identity-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../microservice02-identity/backend/database/identity-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [saasplug-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U identity_user -d identity_db"]
@@ -188,7 +188,7 @@ services:
       - "5434:5432"
     volumes:
       - cpi_db_data:/var/lib/postgresql/data
-      - ../../microservice03-charging-points-interface/backend/database/charging-points-interface-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../microservice03-charging-points-interface/backend/database/charging-points-interface-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [saasplug-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cpi_user -d charging_points_interface_db"]
@@ -211,7 +211,7 @@ services:
       - "5435:5432"
     volumes:
       - search_db_data:/var/lib/postgresql/data
-      - ../../microservice04-search-points/backend/database/search-points-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../microservice04-search-points/backend/database/search-points-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [saasplug-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U search_user -d search_points_db"]
@@ -234,7 +234,7 @@ services:
       - "5436:5432"
     volumes:
       - reservation_db_data:/var/lib/postgresql/data
-      - ../../microservice05-reservation/backend/database/reservation-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../microservice05-reservation/backend/database/reservation-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [saasplug-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reservation_user -d reservation_db"]
@@ -257,7 +257,7 @@ services:
       - "5437:5432"
     volumes:
       - analytics_db_data:/var/lib/postgresql/data
-      - ../../microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [saasplug-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U analytics_user -d analytics_billing_db"]

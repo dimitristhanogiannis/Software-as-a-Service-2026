@@ -216,13 +216,13 @@ service's API or consume an event produced by that service.
 The local runtime setup is kept separate from the service folders:
 
 ```text
-setup/database/
+setup/
 ├── docker-compose.yml
 ├── .env
 └── README.md
 ```
 
-`setup/database/docker-compose.yml` defines:
+`setup/docker-compose.yml` defines:
 
 - 6 backend containers, one for the orchestrator and one for each business
   microservice
@@ -238,7 +238,7 @@ mounts the `init.sql` file from the backend that owns that database.
 Run the local stack:
 
 ```bash
-cd setup/database
+cd setup
 docker compose up -d
 ```
 

@@ -15,7 +15,7 @@ real `build:` block for that backend.
 
 ```
 saas26-26/
-├── setup/database/
+├── setup/
 │   ├── docker-compose.yml
 │   ├── .env.example
 │   └── .env          local-only, not committed
@@ -32,7 +32,7 @@ saas26-26/
 Create the local env file if it does not exist:
 
 ```bash
-cd setup/database
+cd setup
 cp .env.example .env
 ```
 

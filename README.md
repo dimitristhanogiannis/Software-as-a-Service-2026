@@ -55,7 +55,7 @@ saas26-26-1/
 
 ## Παραδοτέα που προστέθηκαν
 
-- `setup/database/docker-compose.yml` για backend + database runtime scaffold
+- `setup/docker-compose.yml` για backend + database runtime scaffold
 - Database schema ανά backend service
 - UML class diagram για τη βάση
 - Component diagram για τα services
@@ -67,7 +67,7 @@ saas26-26-1/
 Για να σηκωθούν οι backend placeholder containers και οι πέντε βάσεις:
 
 ```bash
-cd setup/database
+cd setup
 docker compose up -d
 ```
 
