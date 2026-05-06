@@ -2,18 +2,17 @@
 
 ## Reservation Orchestrator
 
-Implements UC02 Reservation. The service validates point availability,
-forwards reservation commands through the Charging Points Interface service,
-stores the reservation result in its own database, and emits billable
-reservation events to Analytics & Billing on a best-effort basis.
+Orchestrator-driven persistence service for UC02 Reservation. The service
+does not call the Charging Points Interface or Analytics & Billing directly.
+The orchestrator validates availability, calls CPI to reserve the point, and
+then stores the final reservation outcome here.
 
 ## Responsibilities
 
-- validate point availability before sending a reservation command
-- call the Charging Points Interface for provider-specific reservation APIs
 - persist reservation status, timing and billing fee
-- notify Analytics & Billing about successful and failed reservation attempts
 - expose reservation status for the EV user flow
+- allow the orchestrator to update reservation status
+- avoid direct service-to-service calls outside the orchestrator
 
 ## Owns
 
@@ -33,6 +32,7 @@ uvicorn main:app --host 0.0.0.0 --port 8080
 GET /api/v1/health
 POST /api/v1/reservations
 GET /api/v1/reservations/{reservationId}
+PATCH /api/v1/reservations/{reservationId}
 GET /api/v1/reservations?userId=1&provider=redPlug&status=reserved
 ```
 
@@ -42,12 +42,12 @@ Reservation request:
 {
   "saasPlugId": "greenPlug-45",
   "userId": 1,
-  "durationMinutes": 60
+  "status": "reserved",
+  "reservationEndTime": "2026-05-07T12:30:00Z",
+  "billingFee": 1.0
 }
 ```
 
 The service depends on:
 
-- `CHARGING_POINTS_INTERFACE_SERVICE_URL`
-- `ANALYTICS_BILLING_SERVICE_URL`
 - `DATABASE_URL`
