@@ -114,9 +114,11 @@ def upsert_charging_points(points: list[UnifiedPoint]) -> int:
                         """
                         INSERT INTO charging_point(
                             provider_id, pointid, lon, lat, status, cap,
-                            reservationendtime, kwhprice, last_synced_at
+                            reservationendtime, kwhprice,
+                            connector_type, location_name, address,
+                            last_synced_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
                         ON CONFLICT (provider_id, pointid) DO UPDATE SET
                             lon = EXCLUDED.lon,
                             lat = EXCLUDED.lat,
@@ -124,6 +126,9 @@ def upsert_charging_points(points: list[UnifiedPoint]) -> int:
                             cap = EXCLUDED.cap,
                             reservationendtime = EXCLUDED.reservationendtime,
                             kwhprice = EXCLUDED.kwhprice,
+                            connector_type = EXCLUDED.connector_type,
+                            location_name = EXCLUDED.location_name,
+                            address = EXCLUDED.address,
                             last_synced_at = CURRENT_TIMESTAMP
                         """,
                         (
@@ -131,10 +136,13 @@ def upsert_charging_points(points: list[UnifiedPoint]) -> int:
                             str(point.originalId),
                             str(point.longitude),
                             str(point.latitude),
-                            point.status,
+                            normalize_status_input(point.status),
                             point.capacity,
                             point.reservationEndTime,
                             point.pricePerKwh,
+                            point.connectorType,
+                            point.locationName,
+                            point.address,
                         ),
                     )
                     written += 1
@@ -161,9 +169,9 @@ def row_to_point(row: dict[str, Any]) -> dict[str, Any]:
         "capacity": row["cap"],
         "longitude": float(row["lon"]),
         "latitude": float(row["lat"]),
-        "connectorType": None,
-        "locationName": None,
-        "address": None,
+        "connectorType": row.get("connector_type"),
+        "locationName": row.get("location_name"),
+        "address": row.get("address"),
         "reservationEndTime": row["reservationendtime"].isoformat()
         if row["reservationendtime"]
         else None,

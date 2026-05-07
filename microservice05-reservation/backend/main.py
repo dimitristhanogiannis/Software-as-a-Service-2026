@@ -39,13 +39,13 @@ class ReservationCreateRequest(BaseModel):
     saasPlugId: str = Field(..., examples=["greenPlug-45"])
     userId: int = Field(..., gt=0)
     status: str = Field(..., examples=["reserved"])
-    reservationEndTime: str
+    reservationEndTime: datetime
     billingFee: Optional[float] = None
 
 
 class ReservationStatusUpdate(BaseModel):
     status: str
-    reservationEndTime: Optional[str] = None
+    reservationEndTime: Optional[datetime] = None
     billingFee: Optional[float] = None
 
 
@@ -218,10 +218,11 @@ def update_reservation_status(
     reservationId: int, update: ReservationStatusUpdate
 ) -> ReservationRecord:
     status = normalize_status(update.status)
-    billing_fee = (
-        update.billingFee if update.billingFee is not None else default_billing_fee(status)
-    )
-    reservation_end_time = update.reservationEndTime or now_iso()
+    # If billingFee is omitted, keep whatever is stored. Only fall back to the
+    # status-based default when the row had no fee at all (NULL).
+    billing_fee = update.billingFee
+    # If reservationEndTime is omitted, keep the value already in the DB.
+    reservation_end_time = update.reservationEndTime
 
     connection = db_connect()
     if connection is None:
@@ -231,14 +232,20 @@ def update_reservation_status(
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    UPDATE reservation
-                    SET status = %s,
-                        reservationendtime = %s,
-                        billing_fee = %s
-                    WHERE reservation_id = %s
-                    RETURNING *
+                    UPDATE reservation r
+                    SET status             = %s,
+                        reservationendtime = COALESCE(%s, r.reservationendtime),
+                        billing_fee        = COALESCE(%s, r.billing_fee, %s)
+                    WHERE r.reservation_id = %s
+                    RETURNING r.*
                     """,
-                    (status, reservation_end_time, billing_fee, reservationId),
+                    (
+                        status,
+                        reservation_end_time,
+                        billing_fee,
+                        default_billing_fee(status),
+                        reservationId,
+                    ),
                 )
                 row = cursor.fetchone()
                 if row is None:
@@ -248,6 +255,11 @@ def update_reservation_status(
                     (row["provider_id"],),
                 )
                 provider_row = cursor.fetchone()
+                if provider_row is None:
+                    raise HTTPException(
+                        500,
+                        f"Provider id {row['provider_id']} not found in provider table",
+                    )
                 row["provider_name"] = provider_row["provider_name"]
     except HTTPException:
         raise
