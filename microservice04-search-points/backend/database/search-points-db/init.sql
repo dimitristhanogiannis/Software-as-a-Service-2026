@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS charging_point (
     cap                 INTEGER     NOT NULL,     -- max kW
     reservationendtime  TIMESTAMP,
     kwhprice            REAL,
+    connector_type      VARCHAR(255),
+    location_name       VARCHAR(255),
+    address             VARCHAR(500),
     last_synced_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (provider_id, pointid)
 );

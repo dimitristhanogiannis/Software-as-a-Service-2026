@@ -508,6 +508,72 @@ def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
     return response
 
 
+def verify_provider_api(provider_name: str, api_base_url: str, api_key: str, auth_type: str) -> dict[str, Any]:
+    """Test connectivity to a provider's external API."""
+    if provider_name not in PROVIDER_ENDPOINTS:
+        raise ApiError(400, f"Unknown provider name: {provider_name}")
+
+    list_path = PROVIDER_ENDPOINTS[provider_name]["list_path"]
+    url = f"{api_base_url.rstrip('/')}{list_path}"
+    headers = build_provider_headers(api_key, auth_type)
+
+    request = Request(url, headers=headers, method="GET")
+    try:
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+            payload = response.read().decode("utf-8")
+            data = json.loads(payload)
+            if not isinstance(data, list):
+                return {"verified": False, "pointCount": 0, "error": "Expected array response"}
+            return {"verified": True, "pointCount": len(data), "error": None}
+    except (HTTPError, URLError, json.JSONDecodeError) as exc:
+        return {"verified": False, "pointCount": 0, "error": str(exc)}
+
+
+def register_provider_config(provider_name: str, base_url: str, api_key: str | None, auth_type: str, provider_id: int | None) -> None:
+    """Create a provider_config row in CPI DB."""
+    connection = db_connect()
+    if connection is None:
+        raise ApiError(503, "CPI database unavailable")
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO provider_config(provider_name, base_url, api_key, auth_type, is_active, provider_id)
+                    VALUES (%s, %s, %s, %s, TRUE, %s)
+                    ON CONFLICT (provider_name) DO UPDATE SET
+                        base_url = EXCLUDED.base_url,
+                        api_key = EXCLUDED.api_key,
+                        auth_type = EXCLUDED.auth_type,
+                        is_active = TRUE,
+                        provider_id = EXCLUDED.provider_id
+                    """,
+                    (provider_name, base_url, api_key, auth_type, provider_id),
+                )
+    except psycopg.Error as exc:
+        raise ApiError(500, f"Provider config registration failed: {exc}") from exc
+
+
+def set_provider_active(provider_name: str, is_active: bool) -> None:
+    """Activate or deactivate a provider_config row."""
+    connection = db_connect()
+    if connection is None:
+        raise ApiError(503, "CPI database unavailable")
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE provider_config SET is_active = %s WHERE provider_name = %s",
+                    (is_active, provider_name),
+                )
+                if cursor.rowcount == 0:
+                    raise ApiError(404, f"Provider config not found: {provider_name}")
+    except ApiError:
+        raise
+    except psycopg.Error as exc:
+        raise ApiError(500, f"Provider config update failed: {exc}") from exc
+
+
 class ChargingPointsHandler(BaseHTTPRequestHandler):
     server_version = "saasPlugChargingPointsInterface/1.0"
 
@@ -516,6 +582,9 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self.handle_request("POST")
+
+    def do_PATCH(self) -> None:
+        self.handle_request("PATCH")
 
     def log_message(self, format: str, *args: Any) -> None:
         print(f"{self.address_string()} - {format % args}")
@@ -562,6 +631,42 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
                 body = self.read_json_body()
                 duration = int(body.get("durationMinutes", 60))
                 self.write_json(200, reserve_point(saasplug_id, duration))
+                return
+
+            # ── Provider management endpoints ─────────────────
+            if method == "POST" and path == "/api/v1/providers/verify":
+                body = self.read_json_body()
+                result = verify_provider_api(
+                    body.get("providerName", ""),
+                    body.get("apiBaseUrl", ""),
+                    body.get("apiKey", ""),
+                    body.get("authType", "Bearer"),
+                )
+                self.write_json(200, result)
+                return
+
+            if method == "POST" and path == "/api/v1/providers/register":
+                body = self.read_json_body()
+                register_provider_config(
+                    body.get("providerName", ""),
+                    body.get("baseUrl", ""),
+                    body.get("apiKey"),
+                    body.get("authType", "Bearer"),
+                    body.get("providerId"),
+                )
+                self.write_json(201, {"status": "registered"})
+                return
+
+            if method == "PATCH" and path.startswith("/api/v1/providers/") and path.endswith("/activate"):
+                provider_name = path.removeprefix("/api/v1/providers/").removesuffix("/activate")
+                set_provider_active(provider_name, True)
+                self.write_json(200, {"status": "activated", "provider": provider_name})
+                return
+
+            if method == "PATCH" and path.startswith("/api/v1/providers/") and path.endswith("/deactivate"):
+                provider_name = path.removeprefix("/api/v1/providers/").removesuffix("/deactivate")
+                set_provider_active(provider_name, False)
+                self.write_json(200, {"status": "deactivated", "provider": provider_name})
                 return
 
             self.write_json(404, {"error": "Not found"})

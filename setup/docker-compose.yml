@@ -23,21 +23,19 @@ services:
   # Backend containers
   # --------------------------------------------------------
   orchestrator-backend:
-    image: alpine:3.20
+    build:
+      context: ../microservice01-orchestrator/backend
     container_name: saasplug-orchestrator-backend
     restart: unless-stopped
-    working_dir: /app
-    command: ["sh", "-c", "echo 'orchestrator backend placeholder'; tail -f /dev/null"]
     environment:
       IDENTITY_SERVICE_URL: http://identity-backend:8080
       CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
       SEARCH_POINTS_SERVICE_URL: http://search-points-backend:8080
       RESERVATION_SERVICE_URL: http://reservation-backend:8080
       ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
+      JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
     ports:
       - "8080:8080"
-    volumes:
-      - ../microservice01-orchestrator/backend:/app:ro
     depends_on:
       identity-backend:
         condition: service_started
@@ -49,22 +47,22 @@ services:
         condition: service_started
       analytics-billing-backend:
         condition: service_started
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
 
   identity-backend:
-    image: alpine:3.20
+    build:
+      context: ../microservice02-identity/backend
     container_name: saasplug-identity-backend
     restart: unless-stopped
-    working_dir: /app
-    command: ["sh", "-c", "echo 'identity backend placeholder'; tail -f /dev/null"]
     environment:
       DATABASE_URL: ${IDENTITY_DB_URL}
-    volumes:
-      - ../microservice02-identity/backend:/app:ro
+      JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
+    ports:
+      - "8082:8080"
     depends_on:
       identity-db:
         condition: service_healthy
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
 
   charging-points-interface-backend:
     build:
@@ -94,7 +92,7 @@ services:
     container_name: saasplug-search-backend
     restart: unless-stopped
     working_dir: /app
-    command: ["sh", "-c", "echo 'search points backend placeholder'; tail -f /dev/null"]
+    command: [ "sh", "-c", "echo 'search points backend placeholder'; tail -f /dev/null" ]
     environment:
       DATABASE_URL: ${SEARCH_DB_URL}
       CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
@@ -108,14 +106,14 @@ services:
         condition: service_started
       analytics-billing-backend:
         condition: service_started
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
 
   reservation-backend:
     image: alpine:3.20
     container_name: saasplug-reservation-backend
     restart: unless-stopped
     working_dir: /app
-    command: ["sh", "-c", "echo 'reservation backend placeholder'; tail -f /dev/null"]
+    command: [ "sh", "-c", "echo 'reservation backend placeholder'; tail -f /dev/null" ]
     environment:
       DATABASE_URL: ${RESERVATION_DB_URL}
       CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
@@ -129,14 +127,14 @@ services:
         condition: service_started
       analytics-billing-backend:
         condition: service_started
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
 
   analytics-billing-backend:
     image: alpine:3.20
     container_name: saasplug-analytics-billing-backend
     restart: unless-stopped
     working_dir: /app
-    command: ["sh", "-c", "echo 'analytics and billing backend placeholder'; tail -f /dev/null"]
+    command: [ "sh", "-c", "echo 'analytics and billing backend placeholder'; tail -f /dev/null" ]
     environment:
       DATABASE_URL: ${ANALYTICS_DB_URL}
     volumes:
@@ -144,7 +142,7 @@ services:
     depends_on:
       analytics-billing-db:
         condition: service_healthy
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
 
   # --------------------------------------------------------
   # Database containers
@@ -166,9 +164,9 @@ services:
     volumes:
       - identity_db_data:/var/lib/postgresql/data
       - ../microservice02-identity/backend/database/identity-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U identity_user -d identity_db"]
+      test: [ "CMD-SHELL", "pg_isready -U identity_user -d identity_db" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -189,9 +187,9 @@ services:
     volumes:
       - cpi_db_data:/var/lib/postgresql/data
       - ../microservice03-charging-points-interface/backend/database/charging-points-interface-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cpi_user -d charging_points_interface_db"]
+      test: [ "CMD-SHELL", "pg_isready -U cpi_user -d charging_points_interface_db" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -212,9 +210,9 @@ services:
     volumes:
       - search_db_data:/var/lib/postgresql/data
       - ../microservice04-search-points/backend/database/search-points-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U search_user -d search_points_db"]
+      test: [ "CMD-SHELL", "pg_isready -U search_user -d search_points_db" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -235,9 +233,9 @@ services:
     volumes:
       - reservation_db_data:/var/lib/postgresql/data
       - ../microservice05-reservation/backend/database/reservation-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reservation_user -d reservation_db"]
+      test: [ "CMD-SHELL", "pg_isready -U reservation_user -d reservation_db" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -258,9 +256,9 @@ services:
     volumes:
       - analytics_db_data:/var/lib/postgresql/data
       - ../microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [saasplug-net]
+    networks: [ saasplug-net ]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U analytics_user -d analytics_billing_db"]
+      test: [ "CMD-SHELL", "pg_isready -U analytics_user -d analytics_billing_db" ]
       interval: 10s
       timeout: 5s
       retries: 5

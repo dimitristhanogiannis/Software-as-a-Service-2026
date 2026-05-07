@@ -4,12 +4,12 @@ This folder contains the Compose runtime for the saasPlug backend
 topology. It defines **6 backend containers** and **5 isolated database
 containers**.
 
-The backend containers are lightweight placeholders for now because the
-backend applications and Dockerfiles have not been implemented yet. They
-model the deployment diagram, join the shared Docker network, receive the
-correct environment variables, and depend on their owned databases where
-applicable. Later, replace each placeholder `image: alpine:3.20` with a
-real `build:` block for that backend.
+The **Orchestrator**, **Identity** and **Charging Points Interface** backends
+build from their respective Dockerfiles and run as real FastAPI / Python
+services. The remaining backends (Search Points, Reservation, Analytics &
+Billing) are still lightweight Alpine placeholders that join the Docker
+network and depend on their databases. Replace each placeholder
+`image: alpine:3.20` with a `build:` block once that backend is implemented.
 
 ## Layout
 
@@ -36,8 +36,10 @@ cd setup
 cp .env.example .env
 ```
 
-Then replace `SOFTLAB_API_KEY=sk_saas_replace_me` in `.env` with the team
-API key from the email.
+Then edit `.env`:
+
+- Replace `SOFTLAB_API_KEY=sk_saas_replace_me` with the team API key from the email.
+- Optionally change `JWT_SECRET` (shared by Orchestrator and Identity for JWT signing).
 
 ```bash
 docker compose up -d
@@ -55,11 +57,12 @@ docker compose exec -T charging-points-interface-db \
 
 ## Host ports (for debugging from the host machine)
 
-Backend host port:
+Backend host ports:
 
 | Backend | Container name | Host port |
 |---------|----------------|-----------|
 | Orchestrator | saasplug-orchestrator-backend | 8080 |
+| Identity | saasplug-identity-backend | 8082 |
 | Charging Points Interface | saasplug-cpi-backend | 8083 |
 
 Database host ports:
