@@ -136,7 +136,7 @@ def upsert_charging_points(points: list[UnifiedPoint]) -> int:
                             str(point.originalId),
                             str(point.longitude),
                             str(point.latitude),
-                            point.status,
+                            normalize_status_input(point.status),
                             point.capacity,
                             point.reservationEndTime,
                             point.pricePerKwh,
