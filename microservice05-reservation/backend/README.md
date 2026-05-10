@@ -44,10 +44,11 @@ Reservation request:
   "userId": 1,
   "status": "reserved",
   "reservationEndTime": "2026-05-07T12:30:00Z",
-  "billingFee": 1.0
+  "billingFee": 0.0
 }
 ```
 
 The service depends on:
 
 - `DATABASE_URL`
+- `RESERVATION_FEE_EUR` defaults to `0.00` if `billingFee` is omitted

@@ -35,7 +35,7 @@ a database, its database initialization scripts.
 |------|-------|------------|
 | Orchestrator | 1 | `microservice01-orchestrator` |
 | Business microservices | 5 | identity, charging-points-interface, search-points, reservation, analytics-billing |
-| Database containers | 5 | one PostgreSQL container per business microservice |
+| Database containers | 4 | PostgreSQL for identity, CPI, reservation, analytics-billing |
 | External provider APIs | 3 | redPlug, greenPlug, bluePlug |
 
 ## Backend Components
@@ -115,21 +115,16 @@ External dependencies:
 
 Path: `microservice04-search-points/backend`
 
-The search points service provides the charging point search and details
-read model used by EV users and provider/operator views.
+The search points service provides stateless charging point filtering used by
+EV users and provider/operator views. The orchestrator supplies normalized
+points from CPI in the search request.
 
 Responsibilities:
 
-- search charging points by provider, location, status and other filters
-- expose point details for map and list views
-- maintain search/read model data
-- emit search and point-view events for analytics
-
-Owned database:
-
-- Init script: `microservice04-search-points/backend/database/search-points-db/init.sql`
-- Container: `search-points-db`
-- Host debug port: `5435`
+- filter charging points by provider, location, status and other filters
+- avoid direct calls to CPI or provider APIs
+- avoid database ownership; CPI owns provider data/cache and the orchestrator
+  owns the cross-service search flow
 
 ### 5. Reservation
 
@@ -202,7 +197,6 @@ Database access follows a database-per-service rule:
 ```text
 microservice02-identity                 -> identity-db
 microservice03-charging-points-interface -> charging-points-interface-db
-microservice04-search-points            -> search-points-db
 microservice05-reservation              -> reservation-db
 microservice06-analytics-billing        -> analytics-billing-db
 ```
@@ -226,7 +220,7 @@ setup/
 
 - 6 backend containers, one for the orchestrator and one for each business
   microservice
-- 5 PostgreSQL containers, one database for each business microservice
+- 4 PostgreSQL containers for the stateful business microservices
 - 1 shared Docker network, `saasplug-net`
 
 The backend containers are currently topology placeholders because the

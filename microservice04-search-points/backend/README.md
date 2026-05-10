@@ -1,32 +1,25 @@
 # BACKEND
 
-## Charging Point Catalog and Search
+## Charging Point Search
 
-Orchestrator-driven read-model service for searching charging points.
-The service does not call the Charging Points Interface directly. The
-orchestrator supplies normalized `UnifiedPoint` snapshots through the sync
-endpoint, and this service searches only its own database.
+Orchestrator-driven stateless service for filtering charging points.
+The service does not call the Charging Points Interface directly and does not
+own a database. The orchestrator gets normalized `UnifiedPoint` data from CPI
+and sends the points plus search filters here.
 
 ## Responsibilities
 
-- accept point snapshots from the orchestrator
-- search charging points with provider, status, capacity and geo filters
-- expose point details for map clicks from the local read model
+- accept point snapshots from the orchestrator in the search request body
+- filter charging points by provider, status, capacity and geo filters
 - avoid direct calls to CPI, Analytics or other microservices
-
-## Owns
-
-- `microservice04-search-points/backend/database/search-points-db/init.sql`
 
 ## API
 
 ```http
 GET /api/v1/health
 GET /api/v1/providers
-POST /api/v1/points/sync
-GET /api/v1/points
-GET /api/v1/points/{saasPlugId}
+POST /api/v1/points/search
 ```
 
-The orchestrator is expected to call CPI, then push the returned
-`UnifiedPoint` list here with `POST /api/v1/points/sync`.
+The orchestrator is expected to call CPI, then send the returned
+`UnifiedPoint` list here with `POST /api/v1/points/search`.

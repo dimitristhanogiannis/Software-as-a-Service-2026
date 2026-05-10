@@ -48,6 +48,7 @@ VALUES
 ON CONFLICT (provider_name) DO UPDATE
 SET
     base_url = EXCLUDED.base_url,
+    api_key = NULL,
     auth_type = EXCLUDED.auth_type,
     is_active = EXCLUDED.is_active,
     provider_id = EXCLUDED.provider_id;

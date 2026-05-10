@@ -2,9 +2,9 @@
 # saasPlug local runtime scaffold.
 # Backend containers and database containers share the internal
 # docker network "saasplug-net". Database host ports are exposed for
-# debugging (5433..5437). Inside the network every DB listens on 5432.
-# The backend services are lightweight placeholders until real backend
-# applications and Dockerfiles are added under each backend directory.
+# debugging. Inside the network every DB listens on 5432.
+# Some later backend services are still lightweight placeholders until their
+# real applications and Dockerfiles are added.
 # ============================================================
 networks:
   saasplug-net:
@@ -13,7 +13,6 @@ networks:
 volumes:
   identity_db_data:
   cpi_db_data:
-  search_db_data:
   reservation_db_data:
   analytics_db_data:
 
@@ -88,45 +87,30 @@ services:
           - internal-charging-interface
 
   search-points-backend:
-    image: alpine:3.20
+    build:
+      context: ../microservice04-search-points/backend
     container_name: saasplug-search-backend
     restart: unless-stopped
-    working_dir: /app
-    command: [ "sh", "-c", "echo 'search points backend placeholder'; tail -f /dev/null" ]
     environment:
-      DATABASE_URL: ${SEARCH_DB_URL}
-      CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
-      ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
-    volumes:
-      - ../microservice04-search-points/backend:/app:ro
-    depends_on:
-      search-points-db:
-        condition: service_healthy
-      charging-points-interface-backend:
-        condition: service_started
-      analytics-billing-backend:
-        condition: service_started
+      PORT: 8080
+    ports:
+      - "8084:8080"
     networks: [ saasplug-net ]
 
   reservation-backend:
-    image: alpine:3.20
+    build:
+      context: ../microservice05-reservation/backend
     container_name: saasplug-reservation-backend
     restart: unless-stopped
-    working_dir: /app
-    command: [ "sh", "-c", "echo 'reservation backend placeholder'; tail -f /dev/null" ]
     environment:
+      PORT: 8080
       DATABASE_URL: ${RESERVATION_DB_URL}
-      CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
-      ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
-    volumes:
-      - ../microservice05-reservation/backend:/app:ro
+      RESERVATION_FEE_EUR: ${RESERVATION_FEE_EUR:-0.00}
+    ports:
+      - "8085:8080"
     depends_on:
       reservation-db:
         condition: service_healthy
-      charging-points-interface-backend:
-        condition: service_started
-      analytics-billing-backend:
-        condition: service_started
     networks: [ saasplug-net ]
 
   analytics-billing-backend:
@@ -195,30 +179,7 @@ services:
       retries: 5
 
   # --------------------------------------------------------
-  # 3. Search Points DB
-  # --------------------------------------------------------
-  search-points-db:
-    image: postgres:16-alpine
-    container_name: saasplug-search-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: search_points_db
-      POSTGRES_USER: search_user
-      POSTGRES_PASSWORD: search_pass
-    ports:
-      - "5435:5432"
-    volumes:
-      - search_db_data:/var/lib/postgresql/data
-      - ../microservice04-search-points/backend/database/search-points-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks: [ saasplug-net ]
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U search_user -d search_points_db" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # --------------------------------------------------------
-  # 4. Reservation DB
+  # 3. Reservation DB
   # --------------------------------------------------------
   reservation-db:
     image: postgres:16-alpine
@@ -241,7 +202,7 @@ services:
       retries: 5
 
   # --------------------------------------------------------
-  # 5. Analytics & Billing DB
+  # 4. Analytics & Billing DB
   # --------------------------------------------------------
   analytics-billing-db:
     image: postgres:16-alpine

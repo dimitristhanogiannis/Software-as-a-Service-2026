@@ -106,7 +106,12 @@ def call_service(base_url: str, method: str, path: str,
         error_body = exc.read().decode("utf-8", errors="replace")
         try:
             error_json = json.loads(error_body)
-            detail = error_json.get("detail", error_json.get("error", error_body))
+            if "detail" in error_json:
+                detail = error_json["detail"]
+            elif "error" in error_json and "details" in error_json:
+                detail = error_json
+            else:
+                detail = error_json.get("error", error_json)
         except json.JSONDecodeError:
             detail = error_body
         raise HTTPException(exc.code if exc.code < 500 else 502, detail)
@@ -330,30 +335,33 @@ def cancel_provider(providerId: int, authorization: str = Header(...)) -> Any:
 def search_points(
     provider: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    minLat: Optional[float] = Query(None),
+    maxLat: Optional[float] = Query(None),
+    minLon: Optional[float] = Query(None),
+    maxLon: Optional[float] = Query(None),
     lat: Optional[float] = Query(None),
     lon: Optional[float] = Query(None),
     radiusKm: Optional[float] = Query(None),
     minCap: Optional[int] = Query(None),
 ) -> Any:
-    # Fetch from CPI and sync to Search read model
+    # Fetch normalized points from CPI, then delegate search/filtering to
+    # stateless Search Points. CPI may use its cached_point table internally.
     cpi_points = call_cpi("GET", "/api/v1/points", query={"provider": provider, "status": status})
 
-    # Push snapshot to Search service
-    try:
-        call_search("POST", "/api/v1/points/sync", {"points": cpi_points})
-    except Exception as exc:
-        print(f"[orchestrator] Search sync warning: {exc}")
-
-    # Query Search service with all filters (including geo)
-    search_query = {
+    search_body = {
+        "points": cpi_points,
         "provider": provider,
         "status": status,
+        "minLat": minLat,
+        "maxLat": maxLat,
+        "minLon": minLon,
+        "maxLon": maxLon,
         "lat": lat,
         "lon": lon,
         "radiusKm": radiusKm,
         "minCap": minCap,
     }
-    result = call_search("GET", "/api/v1/points", query=search_query)
+    result = call_search("POST", "/api/v1/points/search", search_body)
 
     # Emit SEARCH analytics events for each provider in results
     seen_providers: set[str] = set()
@@ -399,7 +407,7 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
         "userId": user_id,
         "status": reservation_status,
         "reservationEndTime": cpi_result.get("reservationEndTime", ""),
-        "billingFee": 1.00 if reservation_status == "reserved" else 0.0,
+        "billingFee": 0.0,
     })
 
     # Step 3: Emit RESERVATION analytics event

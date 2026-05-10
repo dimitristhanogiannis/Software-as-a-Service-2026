@@ -457,14 +457,42 @@ def list_points(provider_filter: str | None, status_filter: str | None) -> list[
 
     points: list[dict[str, Any]] = []
     raw_points_by_id: dict[str, Any] = {}
+    provider_errors: list[dict[str, Any]] = []
     for provider in providers:
-        raw_points = call_provider(provider, "GET", active_configs[provider]["list_path"])
+        try:
+            raw_points = call_provider(provider, "GET", active_configs[provider]["list_path"])
+        except ApiError as exc:
+            if provider_filter:
+                raise
+            provider_errors.append(
+                {
+                    "provider": provider,
+                    "status": exc.status_code,
+                    "message": exc.message,
+                    "details": exc.details,
+                }
+            )
+            print(f"Warning: skipping provider {provider}: {exc.message}")
+            continue
         if not isinstance(raw_points, list):
-            raise ApiError(502, f"{provider} list endpoint did not return an array")
+            if provider_filter:
+                raise ApiError(502, f"{provider} list endpoint did not return an array")
+            provider_errors.append(
+                {
+                    "provider": provider,
+                    "status": 502,
+                    "message": f"{provider} list endpoint did not return an array",
+                }
+            )
+            print(f"Warning: skipping provider {provider}: list endpoint did not return an array")
+            continue
         normalized_points = [normalize_point(provider, point) for point in raw_points]
         for normalized_point, raw_point in zip(normalized_points, raw_points):
             raw_points_by_id[normalized_point["saasPlugId"]] = raw_point
         points.extend(normalized_points)
+
+    if not points and provider_errors:
+        raise ApiError(502, "All providers failed", {"providers": provider_errors})
 
     cache_points(points, raw_points_by_id)
 

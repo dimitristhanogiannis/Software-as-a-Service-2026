@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
-DEFAULT_RESERVATION_FEE_EUR = float(os.getenv("RESERVATION_FEE_EUR", "1.00"))
+DEFAULT_RESERVATION_FEE_EUR = float(os.getenv("RESERVATION_FEE_EUR", "0.00"))
 
 ALLOWED_PROVIDERS = {"redPlug", "greenPlug", "bluePlug"}
 ALLOWED_STATUSES = {"reserved", "failed", "completed", "cancelled"}

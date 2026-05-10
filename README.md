@@ -27,7 +27,7 @@ Backend components:
 1. `microservice01-orchestrator/backend`: entry point/orchestration layer for the client UI
 2. `microservice02-identity/backend`: users, providers, operators, authentication data
 3. `microservice03-charging-points-interface/backend`: integration metadata for redPlug, greenPlug and bluePlug APIs
-4. `microservice04-search-points/backend`: charging point search/read model
+4. `microservice04-search-points/backend`: stateless charging point filtering/search
 5. `microservice05-reservation/backend`: reservation requests and reservation status
 6. `microservice06-analytics-billing/backend`: analytics events, usage summaries and provider invoices
 
@@ -64,7 +64,7 @@ saas26-26-1/
 
 ## Local Runtime Skeleton
 
-Για να σηκωθούν οι backend placeholder containers και οι πέντε βάσεις:
+Για να σηκωθούν οι backend containers και οι βάσεις:
 
 ```bash
 cd setup
@@ -74,14 +74,13 @@ docker compose up -d
 Services:
 
 - `orchestrator-backend`: public backend entry point
-- `identity-backend`: placeholder container for identity service code
-- `charging-points-interface-backend`: placeholder container for provider API integration code
-- `search-points-backend`: placeholder container for search service code
-- `reservation-backend`: placeholder container for reservation service code
+- `identity-backend`: identity service code
+- `charging-points-interface-backend`: provider API integration code
+- `search-points-backend`: stateless search/filter service code
+- `reservation-backend`: reservation persistence service code
 - `analytics-billing-backend`: placeholder container for analytics and billing service code
 - `identity-db`: PostgreSQL για identity/users/providers/operators
 - `charging-points-interface-db`: PostgreSQL για provider API metadata
-- `search-points-db`: PostgreSQL για search/read model data
 - `reservation-db`: PostgreSQL για reservations
 - `analytics-billing-db`: PostgreSQL για analytics events and billing
 
