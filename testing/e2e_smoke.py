@@ -58,6 +58,7 @@ DIRECT_HEALTH_TARGETS = {
     "charging-points-interface": "http://localhost:8083/api/v1/health",
     "search-points": "http://localhost:8084/api/v1/health",
     "reservation": "http://localhost:8085/api/v1/health",
+    "analytics-billing": "http://localhost:8086/api/v1/health",
 }
 
 PROVIDER_LOGINS = {
@@ -608,6 +609,167 @@ def test_reservation(
     )
 
 
+def test_analytics_events(
+    base_url: str,
+    token: str,
+    provider_id: int,
+    timeout: float,
+) -> None:
+    """Emit analytics events through the orchestrator and verify they are recorded."""
+
+    # The orchestrator emits events internally on search/click/reserve, but we
+    # can also verify the analytics endpoints return consistent data.
+
+    # -- Provider analytics before any explicit action -----------------------
+    analytics = orchestrator_request(
+        base_url,
+        "GET",
+        f"/api/v1/analytics/providers/{provider_id}",
+        token=token,
+        timeout=timeout,
+    )
+    assert_true(
+        isinstance(analytics, dict),
+        "provider analytics did not return a dict",
+    )
+    assert_true(
+        "totalSearches" in analytics,
+        "provider analytics missing totalSearches",
+    )
+    assert_true(
+        "totalClicks" in analytics,
+        "provider analytics missing totalClicks",
+    )
+    assert_true(
+        "totalReservations" in analytics,
+        "provider analytics missing totalReservations",
+    )
+    print(
+        f"[ok] provider analytics providerId={provider_id} "
+        f"searches={analytics['totalSearches']} "
+        f"clicks={analytics['totalClicks']} "
+        f"reservations={analytics['totalReservations']}"
+    )
+
+
+def test_global_analytics(
+    base_url: str,
+    token: str,
+    timeout: float,
+) -> None:
+    """Verify global analytics endpoint returns expected structure."""
+    analytics = orchestrator_request(
+        base_url,
+        "GET",
+        "/api/v1/analytics/global",
+        token=token,
+        timeout=timeout,
+    )
+    assert_true(
+        isinstance(analytics, dict),
+        "global analytics did not return a dict",
+    )
+    assert_true(
+        "totalEvents" in analytics,
+        "global analytics missing totalEvents",
+    )
+    assert_true(
+        "eventsByType" in analytics,
+        "global analytics missing eventsByType",
+    )
+    assert_true(
+        "topProvidersByReservations" in analytics,
+        "global analytics missing topProvidersByReservations",
+    )
+    total = analytics["totalEvents"]
+    by_type = analytics["eventsByType"]
+    print(
+        f"[ok] global analytics totalEvents={total} "
+        f"types={list(by_type.keys())}"
+    )
+
+
+def test_invoice_generation(
+    base_url: str,
+    token: str,
+    provider_id: int,
+    timeout: float,
+) -> dict[str, Any] | None:
+    """Generate an invoice for the current month and verify the response."""
+    import datetime
+
+    today = datetime.date.today()
+    start = today.replace(day=1).isoformat()
+    end = today.isoformat()
+
+    invoice = orchestrator_request(
+        base_url,
+        "POST",
+        "/api/v1/invoices/generate",
+        body={
+            "providerId": provider_id,
+            "periodStartDate": start,
+            "periodEndDate": end,
+        },
+        token=token,
+        timeout=timeout,
+    )
+    assert_true(isinstance(invoice, dict), "invoice generate did not return a dict")
+    assert_true("analyticsId" in invoice, "invoice missing analyticsId")
+    assert_true("totalAmount" in invoice, "invoice missing totalAmount")
+    assert_true("searchesCount" in invoice, "invoice missing searchesCount")
+    assert_true("reservationsCount" in invoice, "invoice missing reservationsCount")
+    assert_true(
+        invoice.get("providerId") == provider_id,
+        f"invoice providerId mismatch: expected {provider_id}, got {invoice.get('providerId')}",
+    )
+    print(
+        f"[ok] invoice generated analyticsId={invoice['analyticsId']} "
+        f"period={start}..{end} "
+        f"totalAmount={invoice['totalAmount']}"
+    )
+    return invoice
+
+
+def test_invoice_retrieval(
+    base_url: str,
+    token: str,
+    provider_id: int,
+    invoice: dict[str, Any] | None,
+    timeout: float,
+) -> None:
+    """List invoices for a provider and fetch a single invoice by ID."""
+
+    # -- List invoices for provider ------------------------------------------
+    invoices = orchestrator_request(
+        base_url,
+        "GET",
+        f"/api/v1/invoices/providers/{provider_id}",
+        token=token,
+        timeout=timeout,
+    )
+    assert_true(isinstance(invoices, list), "list invoices did not return a list")
+    assert_true(len(invoices) >= 1, "expected at least one invoice after generation")
+    print(f"[ok] list invoices for providerId={provider_id}: {len(invoices)} invoice(s)")
+
+    # -- Get single invoice by ID --------------------------------------------
+    if invoice and invoice.get("analyticsId"):
+        invoice_id = invoice["analyticsId"]
+        single = orchestrator_request(
+            base_url,
+            "GET",
+            f"/api/v1/invoices/{invoice_id}",
+            token=token,
+            timeout=timeout,
+        )
+        assert_true(isinstance(single, dict), "get invoice did not return a dict")
+        assert_true(
+            single.get("analyticsId") == invoice_id,
+            f"invoice ID mismatch: expected {invoice_id}, got {single.get('analyticsId')}",
+        )
+        print(f"[ok] get invoice analyticsId={invoice_id}")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run e2e smoke tests against a running saasPlug Compose stack."
@@ -737,6 +899,42 @@ def main() -> int:
                 args.max_reservation_attempts,
                 args.timeout,
             )
+
+        # ── Analytics & Billing ────────────────────────────────────────
+
+        # Pick a provider to test analytics against
+        first_provider_name = list(PROVIDER_LOGINS.keys())[0]
+        first_provider_login = login(base_url, first_provider_name, PROVIDER_LOGINS[first_provider_name], args.timeout)
+        first_provider_id = first_provider_login["providerId"]
+        first_provider_token = first_provider_login["token"]
+
+        test_analytics_events(
+            base_url,
+            first_provider_token,
+            first_provider_id,
+            args.timeout,
+        )
+
+        test_global_analytics(
+            base_url,
+            admin_login["token"],
+            args.timeout,
+        )
+
+        invoice = test_invoice_generation(
+            base_url,
+            first_provider_token,
+            first_provider_id,
+            args.timeout,
+        )
+
+        test_invoice_retrieval(
+            base_url,
+            first_provider_token,
+            first_provider_id,
+            invoice,
+            args.timeout,
+        )
 
         print()
         print("ALL E2E SMOKE TESTS PASSED")

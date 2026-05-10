@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS analytics_event (
     event_type   VARCHAR(50) NOT NULL,   -- SEARCH / CLICK / RESERVATION / LOGIN ...
     point_id     INTEGER,
     user_id      INTEGER,
-    metadata     VARCHAR(255)
+    metadata     VARCHAR(255),
+    cost         NUMERIC(12,2) DEFAULT 0,
+    is_paid      BOOLEAN DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_ev_time   ON analytics_event(event_time);

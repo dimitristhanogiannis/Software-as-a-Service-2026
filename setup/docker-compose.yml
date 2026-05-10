@@ -114,15 +114,14 @@ services:
     networks: [ saasplug-net ]
 
   analytics-billing-backend:
-    image: alpine:3.20
+    build:
+      context: ../microservice06-analytics-billing/backend
     container_name: saasplug-analytics-billing-backend
     restart: unless-stopped
-    working_dir: /app
-    command: [ "sh", "-c", "echo 'analytics and billing backend placeholder'; tail -f /dev/null" ]
     environment:
       DATABASE_URL: ${ANALYTICS_DB_URL}
-    volumes:
-      - ../microservice06-analytics-billing/backend:/app:ro
+    ports:
+      - "8086:8080"
     depends_on:
       analytics-billing-db:
         condition: service_healthy
