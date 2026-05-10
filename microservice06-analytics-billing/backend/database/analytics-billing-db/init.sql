@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS analytics_event (
     is_paid      BOOLEAN DEFAULT FALSE
 );
 
+ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2) DEFAULT 0;
+ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
+
 CREATE INDEX IF NOT EXISTS idx_ev_time   ON analytics_event(event_time);
 CREATE INDEX IF NOT EXISTS idx_ev_type   ON analytics_event(event_type);
 CREATE INDEX IF NOT EXISTS idx_ev_prov_t ON analytics_event(provider_id, event_time);
@@ -38,6 +41,12 @@ CREATE TABLE IF NOT EXISTS provider_invoice (
     is_paid             BOOLEAN DEFAULT FALSE,
     UNIQUE (provider_id, period_start_date, period_end_date)
 );
+
+ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS searches_count INTEGER DEFAULT 0;
+ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS clicks_count INTEGER DEFAULT 0;
+ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS reservations_count INTEGER DEFAULT 0;
+ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS total_amount NUMERIC(12,2) DEFAULT 0;
+ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
 
 -- Seed: replica of providers
 INSERT INTO provider(provider_id, provider_name) VALUES

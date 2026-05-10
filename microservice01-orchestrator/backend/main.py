@@ -447,7 +447,6 @@ def list_reservations(
 def get_provider_analytics(
     providerId: int,
     authorization: str = Header(...),
-    **kwargs: Any,
 ) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")

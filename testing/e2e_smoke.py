@@ -106,6 +106,23 @@ CPI_SEED_REPAIR_COMMAND = [
     "/docker-entrypoint-initdb.d/init.sql",
 ]
 
+ANALYTICS_SEED_REPAIR_COMMAND = [
+    "docker",
+    "compose",
+    "-f",
+    "setup/docker-compose.yml",
+    "exec",
+    "-T",
+    "analytics-billing-db",
+    "psql",
+    "-U",
+    "analytics_user",
+    "-d",
+    "analytics_billing_db",
+    "-f",
+    "/docker-entrypoint-initdb.d/init.sql",
+]
+
 
 @dataclass
 class ApiError(Exception):
@@ -364,6 +381,30 @@ def apply_cpi_seed_data() -> None:
     if result.stdout.strip():
         print(result.stdout.strip())
     print("[repair] Charging Points Interface seed data applied")
+
+
+def apply_analytics_seed_data() -> None:
+    print("[repair] applying current Analytics & Billing schema and seed data")
+    result = subprocess.run(
+        ANALYTICS_SEED_REPAIR_COMMAND,
+        cwd=".",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(
+            "Analytics & Billing seed repair command failed. Run manually:\n"
+            "  cd setup\n"
+            "  docker compose exec -T analytics-billing-db "
+            "psql -U analytics_user -d analytics_billing_db "
+            "-f /docker-entrypoint-initdb.d/init.sql\n"
+            f"Command output: {message}"
+        )
+    if result.stdout.strip():
+        print(result.stdout.strip())
+    print("[repair] Analytics & Billing seed data applied")
 
 
 def login_once(base_url: str, username: str, password: str, timeout: float) -> dict[str, Any]:
@@ -824,6 +865,11 @@ def parse_args() -> argparse.Namespace:
         help="Do not auto-apply Charging Points Interface provider_config seed data.",
     )
     parser.add_argument(
+        "--no-analytics-seed-repair",
+        action="store_true",
+        help="Do not auto-apply Analytics & Billing schema and seed data.",
+    )
+    parser.add_argument(
         "--quiet-http",
         action="store_true",
         help="Do not print request call -> answer HTTP logs.",
@@ -858,6 +904,8 @@ def main() -> int:
 
         if not args.no_cpi_seed_repair:
             apply_cpi_seed_data()
+        if not args.no_analytics_seed_repair:
+            apply_analytics_seed_data()
 
         ev_logins = []
         for index, (username, password) in enumerate(EV_USER_LOGINS.items()):
