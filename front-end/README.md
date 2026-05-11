@@ -49,14 +49,17 @@ match this backend.
 
 ## Run Locally
 
-Start the backend stack first:
+Το frontend είναι πλέον μέρος του `docker compose` stack. Ένα μόνο command
+σηκώνει τα πάντα (frontend + backends + databases):
 
 ```bash
 cd setup
 docker compose up -d
 ```
 
-Run the React app:
+Άνοιξε **http://localhost:8081**.
+
+Αν θέλεις να τρέξεις το frontend σε dev mode (hot-reload) αντί μέσω Docker:
 
 ```bash
 cd front-end
@@ -64,24 +67,25 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The default orchestrator URL is
-`http://localhost:8080`.
+Και άνοιξε `http://localhost:5173`.
 
-Useful seeded accounts:
+### Seeded accounts
 
 | Role | Username | Password |
 |------|----------|----------|
 | EV user | `evuser1` | `evuser123` |
+| EV user | `evuser2` | `evuser456` |
 | Provider | `redPlug` | `redPlug123` |
+| Provider | `greenPlug` | `greenPlug123` |
+| Provider | `bluePlug` | `bluePlug123` |
 | Operator/admin | `admin` | `admin123` |
 
-## Build
+## Docker (standalone)
 
-```bash
-npm run build
-```
+Δεν χρειάζεται πλέον standalone — το `docker compose up -d` στο `setup/`
+χτίζει και σηκώνει αυτόματα τον `saasplug-frontend` container στο port 8081.
 
-## Docker
+Αν θέλεις standalone για testing:
 
 ```bash
 docker build -t saasplug-frontend front-end

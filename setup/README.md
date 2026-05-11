@@ -56,6 +56,11 @@ docker compose up -d
 docker compose ps
 ```
 
+A single `docker compose up -d` starts **all services**: the React frontend,
+all six backend containers, and all four database containers.
+
+The web UI is available at **http://localhost:8081** once the stack is up.
+
 If the CPI database volume already existed before the `provider_config` and
 `cached_point` schema was added, apply the current schema once:
 
@@ -67,6 +72,12 @@ docker compose exec -T charging-points-interface-db \
 
 ## Host ports (for debugging from the host machine)
 
+Frontend:
+
+| Service | Container name | Host port |
+|---------|----------------|-----------|
+| React Web UI | saasplug-frontend | **8081** |
+
 Backend host ports:
 
 | Backend | Container name | Host port |
@@ -76,6 +87,7 @@ Backend host ports:
 | Charging Points Interface | saasplug-cpi-backend | 8083 |
 | Search Points | saasplug-search-backend | 8084 |
 | Reservation | saasplug-reservation-backend | 8085 |
+| Analytics & Billing | saasplug-analytics-billing-backend | 8086 |
 
 Database host ports:
 

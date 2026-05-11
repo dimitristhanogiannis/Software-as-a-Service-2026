@@ -1,10 +1,10 @@
 # saasPlug
 
-Προτεινόμενο scaffold για το project `saas26-26-1`, στημένο με τη λογική του `softeng25-35`, αλλά προσαρμοσμένο στις απαιτήσεις του νέου σεναρίου `saasPlug`.
+Aggregation platform για σημεία φόρτισης EV τρίτων παρόχων — project `saas26-26`.
 
 ## Team
 
-- Ομάδα: `saas26-26-1`
+- Ομάδα: `saas26-26`
 - Domain: aggregation platform για σημεία φόρτισης EV τρίτων παρόχων
 
 ## Scope
@@ -15,84 +15,98 @@
 - `Charging points provider`: εγγραφή στο σύστημα, analytics για τα δικά του σημεία, εξαγωγή logs, τιμολόγηση και πληρωμή
 - `saasPlug operator`: καθολικά analytics και εποπτεία όλων των παρόχων
 
-## Προτεινόμενη Αρχιτεκτονική
+## Αρχιτεκτονική
 
 Η υλοποίηση ακολουθεί το deployment/component diagram με σταθερούς
 `microserviceXX-name` φακέλους στο root. Ο κώδικας κάθε service μπαίνει
-στο υποφάκελο `backend/`, ώστε αργότερα να μπορούν να προστεθούν sibling
-φάκελοι όπως `frontend/`, `tests/` ή `docs/`.
+στο υποφάκελο `backend/`.
 
-Backend components:
-
-1. `microservice01-orchestrator/backend`: entry point/orchestration layer for the client UI
-2. `microservice02-identity/backend`: users, providers, operators, authentication data
-3. `microservice03-charging-points-interface/backend`: integration metadata for redPlug, greenPlug and bluePlug APIs
-4. `microservice04-search-points/backend`: stateless charging point filtering/search
-5. `microservice05-reservation/backend`: reservation requests and reservation status
-6. `microservice06-analytics-billing/backend`: analytics events, usage summaries and provider invoices
+| # | Service | Τεχνολογία | Περιγραφή |
+|---|---------|-----------|-----------|
+| 01 | `microservice01-orchestrator` | FastAPI (Python) | Public API gateway — δρομολογεί σε όλα τα downstream services |
+| 02 | `microservice02-identity` | FastAPI + PostgreSQL | Χρήστες, πάροχοι, operators, JWT auth |
+| 03 | `microservice03-charging-points-interface` | Python HTTP Server + PostgreSQL | Adapter για redPlug / greenPlug / bluePlug APIs, cache normalized points |
+| 04 | `microservice04-search-points` | FastAPI (stateless) | Φιλτράρισμα σημείων (provider, status, bbox, radius, minCap) |
+| 05 | `microservice05-reservation` | FastAPI + PostgreSQL | Persistence κρατήσεων, expiry sweeper |
+| 06 | `microservice06-analytics-billing` | FastAPI + SQLAlchemy + PostgreSQL | Events, analytics, τιμολόγια |
+| — | `front-end` | React + Vite + Leaflet | Web UI — χάρτης, login, κρατήσεις, analytics, invoices |
 
 ## Δομή Φακέλων
 
 ```text
-saas26-26-1/
-  architecture/             # component/deployment/database diagrams
-  cli-client/               # CLI scope και smoke-test flow
-  setup/
-    database/               # Docker Compose runtime for DB containers
-  documentation/            # OpenAPI outline και παραδοχές
-  front-end/                # portals/web app scope
+saas26-26/
+  architecture/             # component/deployment/database diagrams, OpenAPI specs
+  front-end/                # React/Vite web application
+  setup/                    # Docker Compose runtime (backends + DBs + frontend)
   microserviceXX-name/
     backend/                # backend implementation and owned DB init scripts
+  testing/                  # e2e smoke tests
+  ai-log/                   # AI tool usage logs
 ```
 
 ## Κύριες Σχεδιαστικές Αποφάσεις
 
-- Κρατάμε 5 business microservices και ένα orchestrator.
-- Κρατάμε database-per-backend για τα κύρια backend containers.
-- Κάθε DB έχει δικό της PostgreSQL container και δικό της schema init file κάτω από το owning backend.
-- Οι πάροχοι δεν μιλούν απευθείας με το core. Μπαίνουν μέσω provider-specific adapters.
-- Τα analytics παράγονται από τα logs και από billing snapshots, όχι από ad hoc queries πάνω στα operational tables.
+- 5 business microservices + 1 orchestrator + 1 frontend.
+- Database-per-service: κάθε stateful service έχει δικό της PostgreSQL container.
+- Οι πάροχοι δεν μιλούν απευθείας με το core — όλες οι κλήσεις περνούν από τον CPI adapter.
+- Τα analytics παράγονται από append-only events, όχι από ad hoc queries στα operational tables.
+- Το Search Points service είναι stateless — δεν έχει DB, δέχεται points από τον orchestrator.
 
-## Παραδοτέα που προστέθηκαν
+## Local Runtime
 
-- `setup/docker-compose.yml` για backend + database runtime scaffold
-- Database schema ανά backend service
-- UML class diagram για τη βάση
-- Component diagram για τα services
-- OpenAPI outline για τα βασικά endpoints
-- Αναλυτική περιγραφή ρόλου για κάθε named backend
+### Προαπαιτούμενα
 
-## Local Runtime Skeleton
+- Docker Desktop
+- Αντίγραφο του `setup/.env` με το πραγματικό `SOFTLAB_API_KEY` (δίνεται από το NTUA softlab)
 
-Για να σηκωθούν οι backend containers και οι βάσεις:
+### Εκκίνηση
 
 ```bash
 cd setup
+cp .env.example .env        # και βάλε το SOFTLAB_API_KEY
 docker compose up -d
 ```
 
-Services:
+Ένα `docker compose up -d` σηκώνει **τα πάντα**: backends, databases και frontend.
 
-- `orchestrator-backend`: public backend entry point
-- `identity-backend`: identity service code
-- `charging-points-interface-backend`: provider API integration code
-- `search-points-backend`: stateless search/filter service code
-- `reservation-backend`: reservation persistence service code
-- `analytics-billing-backend`: placeholder container for analytics and billing service code
-- `identity-db`: PostgreSQL για identity/users/providers/operators
-- `charging-points-interface-db`: PostgreSQL για provider API metadata
-- `reservation-db`: PostgreSQL για reservations
-- `analytics-billing-db`: PostgreSQL για analytics events and billing
+### Services & Ports
 
-## Σημείωση για ξεχωριστή DB στα Logs
+| Container | Περιγραφή | Host Port |
+|-----------|-----------|-----------|
+| `saasplug-frontend` | React web UI | **8081** |
+| `saasplug-orchestrator-backend` | Public API gateway | **8080** |
+| `saasplug-identity-backend` | Identity service | 8082 |
+| `saasplug-cpi-backend` | Charging Points Interface | 8083 |
+| `saasplug-search-backend` | Search Points | 8084 |
+| `saasplug-reservation-backend` | Reservation service | 8085 |
+| `saasplug-analytics-billing-backend` | Analytics & Billing | 8086 |
+| `saasplug-identity-db` | PostgreSQL (identity) | 5433 |
+| `saasplug-cpi-db` | PostgreSQL (CPI) | 5434 |
+| `saasplug-reservation-db` | PostgreSQL (reservations) | 5436 |
+| `saasplug-analytics-db` | PostgreSQL (analytics) | 5437 |
 
-Ναι, θεωρείται σωστή επιλογή, αρκεί να χρησιμοποιηθεί για `append-only events`, analytics και exports.
+Άνοιξε το UI στο **http://localhost:8081**.
 
-Δεν πρέπει να είναι η authoritative βάση για:
+### Development seed accounts
 
-- reservations
-- invoices
-- payments
-- provider registration
+| Username | Password | Role |
+|----------|----------|------|
+| `evuser1` | `evuser123` | ev_user |
+| `evuser2` | `evuser456` | ev_user |
+| `admin` | `admin123` | operator |
+| `redPlug` | `redPlug123` | provider |
+| `greenPlug` | `greenPlug123` | provider |
+| `bluePlug` | `bluePlug123` | provider |
 
-Αυτά πρέπει να μένουν στο `core` transactional schema.
+### E2E Smoke Tests
+
+```bash
+cd setup && docker compose up -d
+cd .. && python testing/e2e_smoke.py
+```
+
+## Σημείωση για ξεχωριστή DB στα Analytics
+
+Η `analytics-billing-db` χρησιμοποιείται μόνο για `append-only events`, analytics snapshots και invoice summaries.
+
+Δεν είναι η authoritative πηγή για: reservations, invoices, payments, provider registration — αυτά μένουν στα transactional schemas των αντίστοιχων services.
