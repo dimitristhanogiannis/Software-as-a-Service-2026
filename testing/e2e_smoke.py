@@ -31,6 +31,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -38,6 +39,7 @@ from urllib.request import Request, urlopen
 
 
 DEFAULT_ORCHESTRATOR_URL = "http://localhost:8080"
+REPO_ROOT = Path(__file__).resolve().parents[1]
 HTTP_LOG_ENABLED = True
 HTTP_LOG_MAX_CHARS = 6000
 REDACTED = "<redacted>"
@@ -76,7 +78,7 @@ IDENTITY_SEED_REPAIR_COMMAND = [
     "docker",
     "compose",
     "-f",
-    "setup/docker-compose.yml",
+    str(REPO_ROOT / "setup/docker-compose.yml"),
     "exec",
     "-T",
     "identity-db",
@@ -93,7 +95,7 @@ CPI_SEED_REPAIR_COMMAND = [
     "docker",
     "compose",
     "-f",
-    "setup/docker-compose.yml",
+    str(REPO_ROOT / "setup/docker-compose.yml"),
     "exec",
     "-T",
     "charging-points-interface-db",
@@ -110,7 +112,7 @@ ANALYTICS_SEED_REPAIR_COMMAND = [
     "docker",
     "compose",
     "-f",
-    "setup/docker-compose.yml",
+    str(REPO_ROOT / "setup/docker-compose.yml"),
     "exec",
     "-T",
     "analytics-billing-db",
@@ -339,7 +341,7 @@ def apply_identity_seed_data() -> None:
     print("[repair] applying current Identity schema and seed data")
     result = subprocess.run(
         IDENTITY_SEED_REPAIR_COMMAND,
-        cwd=".",
+        cwd=REPO_ROOT,
         text=True,
         capture_output=True,
         check=False,
@@ -363,7 +365,7 @@ def apply_cpi_seed_data() -> None:
     print("[repair] applying current Charging Points Interface seed data")
     result = subprocess.run(
         CPI_SEED_REPAIR_COMMAND,
-        cwd=".",
+        cwd=REPO_ROOT,
         text=True,
         capture_output=True,
         check=False,
@@ -387,7 +389,7 @@ def apply_analytics_seed_data() -> None:
     print("[repair] applying current Analytics & Billing schema and seed data")
     result = subprocess.run(
         ANALYTICS_SEED_REPAIR_COMMAND,
-        cwd=".",
+        cwd=REPO_ROOT,
         text=True,
         capture_output=True,
         check=False,

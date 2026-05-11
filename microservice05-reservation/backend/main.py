@@ -13,6 +13,8 @@ the final reservation outcome.
 from __future__ import annotations
 
 import os
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -29,6 +31,13 @@ except ImportError:  # pragma: no cover
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 DEFAULT_RESERVATION_FEE_EUR = float(os.getenv("RESERVATION_FEE_EUR", "0.00"))
+RESET_RESERVATIONS_ON_STARTUP = os.getenv("RESET_RESERVATIONS_ON_STARTUP", "false").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+EXPIRY_SWEEP_SECONDS = int(os.getenv("RESERVATION_EXPIRY_SWEEP_SECONDS", "30"))
 
 ALLOWED_PROVIDERS = {"redPlug", "greenPlug", "bluePlug"}
 ALLOWED_STATUSES = {"reserved", "failed", "completed", "cancelled"}
@@ -95,6 +104,72 @@ def db_connect():
         return None
 
 
+def complete_expired_reservations() -> int:
+    """Mark active holds as completed once their stored end time has passed."""
+    connection = db_connect()
+    if connection is None:
+        return 0
+
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE reservation
+                    SET status = 'completed'
+                    WHERE status = 'reserved'
+                      AND reservationendtime <= CURRENT_TIMESTAMP
+                    """
+                )
+                return cursor.rowcount
+    except psycopg.Error as exc:
+        print(f"[reservation] Expired reservation sweep failed: {exc}")
+        return 0
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
+
+
+@app.on_event("startup")
+def reset_reservations_on_startup() -> None:
+    if not RESET_RESERVATIONS_ON_STARTUP:
+        return
+
+    connection = db_connect()
+    if connection is None:
+        print("[reservation] Startup reset skipped: reservation database unavailable")
+        return
+
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute("TRUNCATE TABLE reservation RESTART IDENTITY")
+        print("[reservation] Startup reset cleared local reservations")
+    except psycopg.Error as exc:
+        print(f"[reservation] Startup reset failed: {exc}")
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
+
+
+def expiry_sweeper() -> None:
+    while True:
+        time.sleep(EXPIRY_SWEEP_SECONDS)
+        complete_expired_reservations()
+
+
+@app.on_event("startup")
+def start_expiry_sweeper() -> None:
+    if EXPIRY_SWEEP_SECONDS <= 0:
+        return
+    thread = threading.Thread(target=expiry_sweeper, name="reservation-expiry-sweeper", daemon=True)
+    thread.start()
+
+
 def iso_from_db(value: Any) -> str:
     if hasattr(value, "isoformat"):
         return value.isoformat()
@@ -128,16 +203,21 @@ def row_to_record(row: dict[str, Any]) -> ReservationRecord:
 @app.get("/health")
 @app.get("/api/v1/health")
 def health() -> dict[str, Any]:
+    completed_expired = complete_expired_reservations()
     return {
         "status": "ok",
         "service": "reservation",
         "mode": "orchestrator-driven",
         "databaseConfigured": bool(DATABASE_URL),
+        "resetReservationsOnStartup": RESET_RESERVATIONS_ON_STARTUP,
+        "expirySweepSeconds": EXPIRY_SWEEP_SECONDS,
+        "completedExpiredReservations": completed_expired,
     }
 
 
 @app.post("/api/v1/reservations", response_model=ReservationRecord)
 def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
+    complete_expired_reservations()
     provider, point_id = parse_saasplug_id(request.saasPlugId)
     status = normalize_status(request.status)
     billing_fee = (
@@ -184,6 +264,7 @@ def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
 
 @app.get("/api/v1/reservations/{reservationId}", response_model=ReservationRecord)
 def get_reservation(reservationId: int) -> ReservationRecord:
+    complete_expired_reservations()
     connection = db_connect()
     if connection is None:
         raise HTTPException(503, "Reservation database unavailable")
@@ -217,6 +298,7 @@ def get_reservation(reservationId: int) -> ReservationRecord:
 def update_reservation_status(
     reservationId: int, update: ReservationStatusUpdate
 ) -> ReservationRecord:
+    complete_expired_reservations()
     status = normalize_status(update.status)
     # If billingFee is omitted, keep whatever is stored. Only fall back to the
     # status-based default when the row had no fee at all (NULL).
@@ -280,6 +362,7 @@ def list_reservations(
     provider: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
 ) -> list[ReservationRecord]:
+    complete_expired_reservations()
     if provider is not None and provider not in ALLOWED_PROVIDERS:
         raise HTTPException(400, f"Unknown provider: {provider}")
     normalized_status = normalize_status(status) if status is not None else None

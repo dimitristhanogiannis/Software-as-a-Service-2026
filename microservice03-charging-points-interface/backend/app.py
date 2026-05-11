@@ -446,10 +446,6 @@ def normalize_reservation(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_points(provider_filter: str | None, status_filter: str | None) -> list[dict[str, Any]]:
-    cached_points = get_cached_points(provider_filter, status_filter)
-    if cached_points:
-        return cached_points
-
     active_configs = load_provider_configs()
     providers = [provider_filter] if provider_filter else list(active_configs)
     if any(provider not in active_configs for provider in providers):
@@ -462,6 +458,10 @@ def list_points(provider_filter: str | None, status_filter: str | None) -> list[
         try:
             raw_points = call_provider(provider, "GET", active_configs[provider]["list_path"])
         except ApiError as exc:
+            cached_points = get_cached_points(provider, None)
+            if cached_points:
+                points.extend(cached_points)
+                continue
             if provider_filter:
                 raise
             provider_errors.append(
@@ -511,7 +511,6 @@ def get_point(saasplug_id: str) -> dict[str, Any]:
     else:
         raw = call_provider(provider, "GET", f"/location/{original_id}/status")
     point = normalize_point(provider, raw)
-    cache_points([point], {point["saasPlugId"]: raw})
     return point
 
 
@@ -534,6 +533,32 @@ def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
     except ApiError:
         pass
     return response
+
+
+def check_external_provider_health() -> list[dict[str, Any]]:
+    active_configs = load_provider_configs()
+    results: list[dict[str, Any]] = []
+    for provider, config in active_configs.items():
+        try:
+            raw_points = call_provider(provider, "GET", config["list_path"])
+            results.append(
+                {
+                    "provider": provider,
+                    "status": "ok",
+                    "pointCount": len(raw_points) if isinstance(raw_points, list) else None,
+                    "error": None,
+                }
+            )
+        except ApiError as exc:
+            results.append(
+                {
+                    "provider": provider,
+                    "status": "down",
+                    "pointCount": None,
+                    "error": exc.message,
+                }
+            )
+    return results
 
 
 def verify_provider_api(provider_name: str, api_base_url: str, api_key: str, auth_type: str) -> dict[str, Any]:
@@ -641,6 +666,10 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
                         for provider, config in providers.items()
                     ],
                 )
+                return
+
+            if method == "GET" and path == "/api/v1/external-health":
+                self.write_json(200, check_external_provider_health())
                 return
 
             if method == "GET" and path == "/api/v1/points":

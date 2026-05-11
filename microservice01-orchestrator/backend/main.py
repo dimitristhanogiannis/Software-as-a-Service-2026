@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from fastapi import FastAPI, HTTPException, Header, Query, Request as FastAPIRequest
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 
@@ -29,6 +31,25 @@ RESERVATION_URL = os.getenv("RESERVATION_SERVICE_URL", "http://reservation-backe
 ANALYTICS_URL = os.getenv("ANALYTICS_BILLING_SERVICE_URL", "http://analytics-billing-backend:8080").rstrip("/")
 
 TIMEOUT = float(os.getenv("DOWNSTREAM_TIMEOUT_SECONDS", "15"))
+CORS_ALLOW_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOW_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081",
+    ).split(",")
+    if origin.strip()
+]
+CORS_ALLOW_ORIGIN_REGEX = os.getenv(
+    "CORS_ALLOW_ORIGIN_REGEX",
+    (
+        r"https?://("
+        r"localhost|127\.0\.0\.1|0\.0\.0\.0|"
+        r"10(?:\.\d{1,3}){3}|"
+        r"172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2}|"
+        r"192\.168(?:\.\d{1,3}){2}"
+        r")(?::\d+)?"
+    ),
+).strip() or None
 
 
 # ── Pydantic Models ──────────────────────────────────────────
@@ -56,7 +77,11 @@ class ProviderRegisterRequest(BaseModel):
 
 class ReservationRequest(BaseModel):
     saasPlugId: str
-    durationMinutes: int = Field(default=60, ge=1)
+    durationMinutes: int = Field(default=30, ge=1)
+
+
+class ReservationStatusUpdateRequest(BaseModel):
+    status: str
 
 
 class InvoiceGenerateRequest(BaseModel):
@@ -74,6 +99,15 @@ app = FastAPI(
         "Routes to Identity, CPI, Search, Reservation, and Analytics services."
     ),
     version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ALLOW_ORIGINS,
+    allow_origin_regex=CORS_ALLOW_ORIGIN_REGEX,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 
@@ -187,12 +221,170 @@ def provider_id_from_saasplug_id(saasplug_id: str) -> int | None:
     return PROVIDER_NAME_TO_ID.get(provider_name)
 
 
+def provider_name_for_claims(claims: dict[str, Any]) -> str:
+    provider_id = claims.get("providerId")
+    if provider_id is None:
+        raise HTTPException(403, "Provider account is missing providerId")
+    provider = call_identity("GET", f"/api/v1/providers/{provider_id}")
+    return provider["providerName"]
+
+
+def enforce_reservation_access(claims: dict[str, Any], reservation: dict[str, Any]) -> None:
+    role = claims.get("role")
+    if role == "operator":
+        return
+    if role == "ev_user":
+        if reservation.get("userId") != claims.get("userId"):
+            raise HTTPException(403, "Reservation does not belong to this user")
+        return
+    if role == "provider":
+        if reservation.get("provider") != provider_name_for_claims(claims):
+            raise HTTPException(403, "Reservation does not belong to this provider")
+        return
+    raise HTTPException(403, "Unsupported role for reservation access")
+
+
+def status_from_call(name: str, base_url: str) -> dict[str, Any]:
+    try:
+        payload = call_service(base_url, "GET", "/api/v1/health")
+        return {"name": name, "status": "ok", "details": payload}
+    except HTTPException as exc:
+        return {"name": name, "status": "down", "details": exc.detail}
+    except Exception as exc:
+        return {"name": name, "status": "down", "details": str(exc)}
+
+
+def count_point_statuses(points: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {"AVAILABLE": 0, "RESERVED": 0, "UNKNOWN": 0}
+    for point in points:
+        status = str(point.get("status") or "UNKNOWN").upper()
+        counts[status] = counts.get(status, 0) + 1
+    return counts
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def utc_now_naive_iso() -> str:
+    return utc_now().replace(tzinfo=None).isoformat()
+
+
+def parse_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    text = str(value)
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def latest_reservations_by_point() -> dict[str, dict[str, Any]]:
+    """Return the latest local reservation row for each saasPlug point."""
+    try:
+        reservations = call_reservation("GET", "/api/v1/reservations")
+    except HTTPException as exc:
+        print(f"[orchestrator] Local reservation overlay skipped: {exc.detail}")
+        return {}
+
+    latest: dict[str, dict[str, Any]] = {}
+    fallback_time = datetime.min.replace(tzinfo=timezone.utc)
+    for reservation in reservations if isinstance(reservations, list) else []:
+        saasplug_id = reservation.get("saasPlugId")
+        if not saasplug_id:
+            continue
+        current_start = parse_datetime(reservation.get("reservationStartTime")) or fallback_time
+        previous_start = parse_datetime(latest.get(saasplug_id, {}).get("reservationStartTime")) or fallback_time
+        if saasplug_id not in latest or current_start >= previous_start:
+            latest[saasplug_id] = reservation
+    return latest
+
+
+def apply_local_reservation_overlay(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Reconcile provider state with saasPlug's local hold lifecycle.
+
+    Provider APIs can create holds but do not expose cancel/complete endpoints.
+    The UI should still stop treating locally cancelled, completed, or expired
+    holds as active reservations.
+    """
+    latest = latest_reservations_by_point()
+    now = utc_now()
+    reconciled: list[dict[str, Any]] = []
+    for point in points:
+        updated = dict(point)
+        reservation = latest.get(updated.get("saasPlugId"))
+        if reservation:
+            reservation_status = str(reservation.get("status") or "").lower()
+            reservation_end = parse_datetime(reservation.get("reservationEndTime"))
+            if reservation_status == "reserved" and reservation_end and reservation_end > now:
+                updated["status"] = "RESERVED"
+                updated["reservationEndTime"] = reservation.get("reservationEndTime")
+            elif updated.get("status") == "RESERVED" and (
+                reservation_status in {"cancelled", "completed"}
+                or (reservation_status == "reserved" and (reservation_end is None or reservation_end <= now))
+            ):
+                updated["status"] = "AVAILABLE"
+                updated["reservationEndTime"] = None
+        reconciled.append(updated)
+    return reconciled
+
+
 # ── Health ────────────────────────────────────────────────────
 
 @app.get("/health")
 @app.get("/api/v1/health")
 def health() -> dict[str, Any]:
     return {"status": "ok", "service": "orchestrator"}
+
+
+@app.get("/api/v1/status/overview")
+def status_overview(authorization: str = Header(...)) -> dict[str, Any]:
+    claims = validate_token(authorization)
+    require_role(claims, "operator")
+
+    services = [
+        {"name": "orchestrator", "status": "ok", "details": {"service": "orchestrator"}},
+        status_from_call("identity", IDENTITY_URL),
+        status_from_call("charging-points-interface", CPI_URL),
+        status_from_call("search-points", SEARCH_URL),
+        status_from_call("reservation", RESERVATION_URL),
+        status_from_call("analytics-billing", ANALYTICS_URL),
+    ]
+
+    try:
+        points = apply_local_reservation_overlay(call_cpi("GET", "/api/v1/points"))
+        point_status_counts = count_point_statuses(points if isinstance(points, list) else [])
+        point_status_error = None
+    except HTTPException as exc:
+        point_status_counts = {"AVAILABLE": 0, "RESERVED": 0, "UNKNOWN": 0}
+        point_status_error = exc.detail
+
+    try:
+        external_apis = call_cpi("GET", "/api/v1/external-health")
+        if not isinstance(external_apis, list):
+            external_apis = []
+        external_api_error = None
+    except HTTPException as exc:
+        external_apis = []
+        external_api_error = exc.detail
+
+    services_ok = all(service["status"] == "ok" for service in services)
+    external_ok = bool(external_apis) and all(api.get("status") == "ok" for api in external_apis)
+    return {
+        "overallStatus": "ok" if services_ok and external_ok and point_status_error is None else "degraded",
+        "services": services,
+        "externalApis": external_apis,
+        "externalApiError": external_api_error,
+        "pointStatusCounts": point_status_counts,
+        "pointStatusError": point_status_error,
+    }
 
 
 # ── Auth Endpoints ────────────────────────────────────────────
@@ -346,7 +538,8 @@ def search_points(
 ) -> Any:
     # Fetch normalized points from CPI, then delegate search/filtering to
     # stateless Search Points. CPI may use its cached_point table internally.
-    cpi_points = call_cpi("GET", "/api/v1/points", query={"provider": provider, "status": status})
+    cpi_points = call_cpi("GET", "/api/v1/points", query={"provider": provider})
+    cpi_points = apply_local_reservation_overlay(cpi_points if isinstance(cpi_points, list) else [])
 
     search_body = {
         "points": cpi_points,
@@ -379,6 +572,7 @@ def search_points(
 @app.get("/api/v1/points/{saasPlugId}")
 def get_point(saasPlugId: str) -> Any:
     result = call_cpi("GET", f"/api/v1/points/{saasPlugId}")
+    result = apply_local_reservation_overlay([result])[0]
 
     # Emit CLICK analytics event
     pid = provider_id_from_saasplug_id(saasPlugId)
@@ -393,6 +587,7 @@ def get_point(saasPlugId: str) -> Any:
 @app.post("/api/v1/reservations")
 def create_reservation(req: ReservationRequest, authorization: str = Header(...)) -> Any:
     claims = validate_token(authorization)
+    require_role(claims, "ev_user")
     user_id = claims["userId"]
 
     # Step 1: Reserve at provider via CPI
@@ -424,8 +619,36 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
 
 @app.get("/api/v1/reservations/{reservationId}")
 def get_reservation(reservationId: int, authorization: str = Header(...)) -> Any:
-    validate_token(authorization)
-    return call_reservation("GET", f"/api/v1/reservations/{reservationId}")
+    claims = validate_token(authorization)
+    reservation = call_reservation("GET", f"/api/v1/reservations/{reservationId}")
+    enforce_reservation_access(claims, reservation)
+    return reservation
+
+
+@app.patch("/api/v1/reservations/{reservationId}")
+def update_reservation_status(
+    reservationId: int,
+    req: ReservationStatusUpdateRequest,
+    authorization: str = Header(...),
+) -> Any:
+    claims = validate_token(authorization)
+    require_role(claims, "ev_user")
+
+    reservation = call_reservation("GET", f"/api/v1/reservations/{reservationId}")
+    enforce_reservation_access(claims, reservation)
+
+    requested_status = req.status.strip().lower()
+    if requested_status not in {"cancelled", "completed"}:
+        raise HTTPException(400, "Reservations can only be marked cancelled or completed")
+
+    if reservation.get("status") != "reserved":
+        raise HTTPException(400, "Only active reserved holds can be updated")
+
+    return call_reservation("PATCH", f"/api/v1/reservations/{reservationId}", {
+        "status": requested_status,
+        "reservationEndTime": utc_now_naive_iso(),
+        "billingFee": 0.0,
+    })
 
 
 @app.get("/api/v1/reservations")
@@ -435,7 +658,20 @@ def list_reservations(
     status: Optional[str] = Query(None),
     authorization: str = Header(...),
 ) -> Any:
-    validate_token(authorization)
+    claims = validate_token(authorization)
+    role = claims.get("role")
+    if role == "ev_user":
+        if userId is not None and userId != claims.get("userId"):
+            raise HTTPException(403, "EV users can only list their own reservations")
+        userId = claims["userId"]
+    elif role == "provider":
+        provider_name = provider_name_for_claims(claims)
+        if provider is not None and provider != provider_name:
+            raise HTTPException(403, "Providers can only list their own reservations")
+        provider = provider_name
+    elif role != "operator":
+        raise HTTPException(403, "Unsupported role for reservation access")
+
     return call_reservation("GET", "/api/v1/reservations", query={
         "userId": userId, "provider": provider, "status": status,
     })
