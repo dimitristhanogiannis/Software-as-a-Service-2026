@@ -10,6 +10,7 @@ import {
   BatteryCharging,
   CalendarDays,
   CheckCircle2,
+  Download,
   Filter,
   LocateFixed,
   LogIn,
@@ -32,6 +33,11 @@ const initialFilters = {
 };
 
 const providerOptions = ["redPlug", "greenPlug", "bluePlug"];
+const providerIdOptions = [
+  { id: 1, name: "redPlug" },
+  { id: 2, name: "greenPlug" },
+  { id: 3, name: "bluePlug" },
+];
 const statusOptions = ["AVAILABLE", "RESERVED", "UNKNOWN"];
 const DEFAULT_HOLD_MINUTES = 60;
 const MIN_HOLD_MINUTES = 1;
@@ -72,6 +78,23 @@ function formatDay(value) {
     month: "short",
     day: "numeric",
   }).format(parsed);
+}
+
+function formatCurrency(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed)
+    ? new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(parsed)
+    : "--";
+}
+
+function dateInputToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function dateInputMonthStart() {
+  const date = new Date();
+  date.setDate(1);
+  return date.toISOString().slice(0, 10);
 }
 
 function normalizeError(error) {
@@ -149,6 +172,13 @@ function App() {
   const [reservationStatus, setReservationStatus] = useState("");
   const [reservationDuration, setReservationDuration] = useState(String(DEFAULT_HOLD_MINUTES));
   const [analytics, setAnalytics] = useState(null);
+  const [invoices, setInvoices] = useState([]);
+  const [invoiceFilters, setInvoiceFilters] = useState({ paid: "", sort: "newest" });
+  const [invoiceForm, setInvoiceForm] = useState({
+    providerId: "1",
+    periodStartDate: dateInputMonthStart(),
+    periodEndDate: dateInputToday(),
+  });
   const [appStatus, setAppStatus] = useState(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -199,6 +229,7 @@ function App() {
     setReservations([]);
     setActiveHolds([]);
     setAnalytics(null);
+    setInvoices([]);
     setAppStatus(null);
     setActiveView("points");
   }
@@ -222,13 +253,15 @@ function App() {
     return searchFilters;
   }
 
-  async function loadPoints(nextFilters = filters) {
+  async function loadPoints(nextFilters = filters, trackSearch = false) {
     setLoading(true);
     setError("");
     try {
       const effectiveFilters = await resolvePointFilters(nextFilters);
       const query = buildQuery(effectiveFilters);
-      const data = await request(`/api/v1/points${query ? `?${query}` : ""}`);
+      const data = await request(`/api/v1/points${query ? `?${query}` : ""}`, {
+        auth: trackSearch && session?.role === "ev_user",
+      });
       const rows = Array.isArray(data) ? data : [];
       setPoints(rows);
       if (selectedPoint && !rows.some((point) => point.saasPlugId === selectedPoint.saasPlugId)) {
@@ -262,10 +295,13 @@ function App() {
     setUserLocation(null);
   }
 
-  async function loadPointDetails(saasPlugId) {
+  async function loadPointDetails(saasPlugId, trackClick = true) {
     setError("");
     try {
-      const data = await request(`/api/v1/points/${encodeURIComponent(saasPlugId)}`);
+      const data = await request(
+        `/api/v1/points/${encodeURIComponent(saasPlugId)}${trackClick ? "" : "?trackClick=false"}`,
+        { auth: trackClick && session?.role === "ev_user" },
+      );
       setSelectedPoint(data);
       return data;
     } catch (err) {
@@ -277,7 +313,7 @@ function App() {
   async function refreshPointAfterReservationChange(saasPlugId) {
     setError("");
     try {
-      const data = await request(`/api/v1/points/${encodeURIComponent(saasPlugId)}`);
+      const data = await request(`/api/v1/points/${encodeURIComponent(saasPlugId)}?trackClick=false`);
       setSelectedPoint(data);
       setPoints((current) =>
         current.map((point) => (point.saasPlugId === data.saasPlugId ? { ...point, ...data } : point)),
@@ -385,8 +421,67 @@ function App() {
           ? await request("/api/v1/analytics/global", { auth: true })
           : await request(`/api/v1/analytics/providers/${session.providerId}`, { auth: true });
       setAnalytics(data);
+      await loadInvoices();
     } catch (err) {
       setError(err.message);
+    }
+  }
+
+  async function loadInvoices(nextFilters = invoiceFilters) {
+    if (!session || !canViewAnalytics) return;
+    const params = new URLSearchParams();
+    if (nextFilters.paid) params.set("paid", nextFilters.paid);
+    if (nextFilters.sort) params.set("sort", nextFilters.sort);
+    const path =
+      session.role === "operator"
+        ? `/api/v1/invoices${params.toString() ? `?${params}` : ""}`
+        : `/api/v1/invoices/providers/${session.providerId}${params.toString() ? `?${params}` : ""}`;
+    const data = await request(path, { auth: true });
+    setInvoices(Array.isArray(data) ? data : []);
+  }
+
+  async function generateInvoice(event) {
+    event.preventDefault();
+    if (!session || !canViewAnalytics) return;
+    setLoading(true);
+    setError("");
+    setMessage("");
+    try {
+      const providerId = session.role === "provider" ? session.providerId : Number(invoiceForm.providerId);
+      const invoice = await request("/api/v1/invoices/generate", {
+        method: "POST",
+        auth: true,
+        body: JSON.stringify({
+          providerId,
+          periodStartDate: invoiceForm.periodStartDate,
+          periodEndDate: invoiceForm.periodEndDate,
+        }),
+      });
+      setMessage(`Invoice ${invoice.analyticsId} generated`);
+      await loadAnalytics();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function markInvoicePaid(invoiceId) {
+    if (!session || !canViewAnalytics) return;
+    setLoading(true);
+    setError("");
+    setMessage("");
+    try {
+      const invoice = await request(`/api/v1/payments/invoices/${invoiceId}`, {
+        method: "POST",
+        auth: true,
+      });
+      setMessage(`Invoice ${invoice.analyticsId} marked paid`);
+      await loadInvoices();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -411,6 +506,9 @@ function App() {
 
   useEffect(() => {
     if (session) {
+      if (session.role === "provider") {
+        setInvoiceForm((current) => ({ ...current, providerId: String(session.providerId) }));
+      }
       loadReservations();
       if (session.role === "ev_user") loadActiveHolds();
       if (session.role === "operator") loadAppStatus();
@@ -422,7 +520,7 @@ function App() {
     const intervalId = window.setInterval(() => {
       loadReservations();
       if (session.role === "ev_user") loadActiveHolds();
-      if (selectedPoint) loadPointDetails(selectedPoint.saasPlugId);
+      if (selectedPoint) loadPointDetails(selectedPoint.saasPlugId, false);
       loadPoints();
     }, 30000);
     return () => window.clearInterval(intervalId);
@@ -519,7 +617,7 @@ function App() {
                     <h2>Charging points</h2>
                     <p>{points.length} points in the current view</p>
                   </div>
-                  <button onClick={() => loadPoints()} disabled={loading}>
+                  <button onClick={() => loadPoints(filters, session.role === "ev_user")} disabled={loading}>
                     <RefreshCw size={16} /> Refresh
                   </button>
                 </div>
@@ -528,7 +626,7 @@ function App() {
                   setFilters={setFilters}
                   locating={locating}
                   userLocation={userLocation}
-                  onApply={loadPoints}
+                  onApply={(nextFilters) => loadPoints(nextFilters, session.role === "ev_user")}
                   onClear={clearFilters}
                   onUseLocation={() => useCurrentLocation(true)}
                 />
@@ -568,7 +666,20 @@ function App() {
               onRefresh={loadReservations}
             />
           ) : (
-            <AnalyticsPage analytics={analytics} role={session.role} onRefresh={loadAnalytics} />
+            <AnalyticsPage
+              analytics={analytics}
+              session={session}
+              invoices={invoices}
+              invoiceFilters={invoiceFilters}
+              setInvoiceFilters={setInvoiceFilters}
+              invoiceForm={invoiceForm}
+              setInvoiceForm={setInvoiceForm}
+              loading={loading}
+              onRefresh={loadAnalytics}
+              onFilterInvoices={loadInvoices}
+              onGenerateInvoice={generateInvoice}
+              onMarkPaid={markInvoicePaid}
+            />
           )}
         </>
       )}
@@ -840,6 +951,16 @@ function Fact({ label, value }) {
     <div className="fact">
       <span>{label}</span>
       <strong>{value}</strong>
+    </div>
+  );
+}
+
+function MetricCard({ label, value, helper }) {
+  return (
+    <div className="metric-card">
+      <span>{label}</span>
+      <strong>{value ?? 0}</strong>
+      {helper ? <small>{helper}</small> : null}
     </div>
   );
 }
@@ -1164,26 +1285,250 @@ function ActiveHoldsPanel({ holds, loading, onUpdate }) {
   );
 }
 
-function AnalyticsPage({ analytics, role, onRefresh }) {
+function invoiceProviderOptionsFor(session) {
+  if (session.role === "provider") {
+    return [{ id: session.providerId, name: session.username }];
+  }
+  return providerIdOptions;
+}
+
+function invoiceActivityCount(invoice) {
+  return Number(invoice.searchesCount || 0) + Number(invoice.clicksCount || 0) + Number(invoice.reservationsCount || 0);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function exportInvoicePdf(invoice) {
+  const popup = window.open("", "_blank", "width=840,height=1100");
+  if (!popup) return;
+  const title = `saasPlug invoice ${invoice.analyticsId}`;
+  popup.document.write(`
+    <!doctype html>
+    <html>
+      <head>
+        <title>${escapeHtml(title)}</title>
+        <style>
+          body { font-family: Arial, sans-serif; margin: 32px; color: #111827; }
+          h1 { margin: 0 0 4px; font-size: 28px; }
+          .muted { color: #64748b; }
+          .head { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid #dbe3ef; padding-bottom: 18px; margin-bottom: 22px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+          th, td { padding: 10px 8px; border-bottom: 1px solid #e5e7eb; text-align: right; }
+          th:first-child, td:first-child { text-align: left; }
+          tfoot td { font-weight: 700; }
+          .total td { font-size: 18px; border-top: 2px solid #111827; }
+          .status { display: inline-block; padding: 5px 9px; border: 1px solid #dbe3ef; border-radius: 999px; }
+          @media print { button { display: none; } body { margin: 20mm; } }
+        </style>
+      </head>
+      <body>
+        <button onclick="window.print()">Save as PDF</button>
+        <div class="head">
+          <div>
+            <h1>saasPlug Invoice #${escapeHtml(invoice.analyticsId)}</h1>
+            <div class="muted">${escapeHtml(invoice.providerName || `Provider ${invoice.providerId}`)}</div>
+          </div>
+          <div>
+            <div><strong>Period:</strong> ${escapeHtml(invoice.periodStartDate)} to ${escapeHtml(invoice.periodEndDate)}</div>
+            <div><strong>Status:</strong> <span class="status">${invoice.isPaid ? "Paid" : "Unpaid"}</span></div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Line item</th><th>Count</th><th>Unit fee</th><th>Amount</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Searches</td><td>${escapeHtml(invoice.searchesCount)}</td><td>${formatCurrency(invoice.searchUnitFee)}</td><td>${formatCurrency(invoice.searchesAmount)}</td></tr>
+            <tr><td>Point clicks</td><td>${escapeHtml(invoice.clicksCount)}</td><td>${formatCurrency(invoice.clickUnitFee)}</td><td>${formatCurrency(invoice.clicksAmount)}</td></tr>
+            <tr><td>Completed reservations</td><td>${escapeHtml(invoice.reservationsCount)}</td><td>${formatCurrency(invoice.reservationUnitFee)}</td><td>${formatCurrency(invoice.reservationsAmount)}</td></tr>
+          </tbody>
+          <tfoot>
+            <tr><td colspan="3">Subtotal</td><td>${formatCurrency(invoice.subtotalAmount)}</td></tr>
+            <tr><td colspan="3">VAT ${Number(invoice.vatRate || 0) * 100}%</td><td>${formatCurrency(invoice.vatAmount)}</td></tr>
+            <tr class="total"><td colspan="3">Total</td><td>${formatCurrency(invoice.totalAmount)}</td></tr>
+          </tfoot>
+        </table>
+        <script>window.onload = () => setTimeout(() => window.print(), 250);</script>
+      </body>
+    </html>
+  `);
+  popup.document.close();
+}
+
+function AnalyticsPage({
+  analytics,
+  session,
+  invoices,
+  invoiceFilters,
+  setInvoiceFilters,
+  invoiceForm,
+  setInvoiceForm,
+  loading,
+  onRefresh,
+  onFilterInvoices,
+  onGenerateInvoice,
+  onMarkPaid,
+}) {
+  const providerChoices = invoiceProviderOptionsFor(session);
+
+  function updateInvoiceFilter(key, value) {
+    const next = { ...invoiceFilters, [key]: value };
+    setInvoiceFilters(next);
+    onFilterInvoices(next);
+  }
+
   return (
     <main className="analytics-page">
       <section className="page-head">
         <div>
-          <h2>{role === "operator" ? "Global Analytics" : "Provider Analytics"}</h2>
-          <p>Analytics are kept separate from operational status.</p>
+          <h2>{session.role === "operator" ? "Global Analytics & Billing" : "Provider Analytics & Billing"}</h2>
+          <p>Invoices consume billable EV-user analytics events for their selected period.</p>
         </div>
         <button onClick={onRefresh}>
           <RefreshCw size={16} /> Refresh
         </button>
       </section>
-      <section className="chart-panel analytics-panel">
-        {analytics ? (
-          <pre className="json-view">{JSON.stringify(analytics, null, 2)}</pre>
+
+      {analytics ? (
+        <section className="dashboard-grid">
+          {"totalEvents" in analytics ? (
+            <>
+              <MetricCard label="Open events" value={analytics.totalEvents} helper="Not yet invoiced" />
+              <MetricCard label="Searches" value={analytics.eventsByType?.SEARCH || 0} helper="Uninvoiced" />
+              <MetricCard label="Clicks" value={analytics.eventsByType?.CLICK || 0} helper="Uninvoiced" />
+              <MetricCard label="Reservations" value={analytics.eventsByType?.RESERVATION || 0} helper="Completed, uninvoiced" />
+            </>
+          ) : (
+            <>
+              <MetricCard label="Searches" value={analytics.totalSearches} helper="Uninvoiced" />
+              <MetricCard label="Clicks" value={analytics.totalClicks} helper="Uninvoiced" />
+              <MetricCard label="Reservations" value={analytics.totalReservations} helper="Completed, uninvoiced" />
+              <MetricCard label="Provider" value={analytics.providerName} helper={`ID ${analytics.providerId}`} />
+            </>
+          )}
+        </section>
+      ) : null}
+
+      <section className="invoice-tools">
+        <form className="invoice-form" onSubmit={onGenerateInvoice}>
+          <label>
+            Provider
+            <select
+              value={invoiceForm.providerId}
+              onChange={(event) => setInvoiceForm({ ...invoiceForm, providerId: event.target.value })}
+              disabled={session.role === "provider"}
+            >
+              {providerChoices.map((provider) => (
+                <option key={provider.id} value={provider.id}>
+                  {provider.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            From
+            <input
+              type="date"
+              value={invoiceForm.periodStartDate}
+              onChange={(event) => setInvoiceForm({ ...invoiceForm, periodStartDate: event.target.value })}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={invoiceForm.periodEndDate}
+              onChange={(event) => setInvoiceForm({ ...invoiceForm, periodEndDate: event.target.value })}
+            />
+          </label>
+          <button type="submit" disabled={loading}>
+            Generate invoice
+          </button>
+        </form>
+        <div className="invoice-filters">
+          <label>
+            Paid
+            <select value={invoiceFilters.paid} onChange={(event) => updateInvoiceFilter("paid", event.target.value)}>
+              <option value="">All</option>
+              <option value="false">Unpaid</option>
+              <option value="true">Paid</option>
+            </select>
+          </label>
+          <label>
+            Sort
+            <select value={invoiceFilters.sort} onChange={(event) => updateInvoiceFilter("sort", event.target.value)}>
+              <option value="newest">Newest period</option>
+              <option value="oldest">Oldest period</option>
+              <option value="activity_desc">Most activity</option>
+              <option value="activity_asc">Least activity</option>
+              <option value="amount_desc">Highest total</option>
+              <option value="amount_asc">Lowest total</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section className="invoice-list">
+        {invoices.length ? (
+          invoices.map((invoice) => (
+            <article className="invoice-card" key={invoice.analyticsId}>
+              <div className="invoice-card-head">
+                <div>
+                  <h3>Invoice #{invoice.analyticsId}</h3>
+                  <p>
+                    {invoice.providerName || `Provider ${invoice.providerId}`} · {invoice.periodStartDate} to{" "}
+                    {invoice.periodEndDate}
+                  </p>
+                </div>
+                <span className={`pill ${invoice.isPaid ? "paid" : ""}`}>{invoice.isPaid ? "Paid" : "Unpaid"}</span>
+              </div>
+              <div className="invoice-breakdown">
+                <InvoiceLine label="Searches" count={invoice.searchesCount} unit={invoice.searchUnitFee} amount={invoice.searchesAmount} />
+                <InvoiceLine label="Clicks" count={invoice.clicksCount} unit={invoice.clickUnitFee} amount={invoice.clicksAmount} />
+                <InvoiceLine label="Completed reservations" count={invoice.reservationsCount} unit={invoice.reservationUnitFee} amount={invoice.reservationsAmount} />
+              </div>
+              <div className="invoice-totals">
+                <span>Activity {invoiceActivityCount(invoice)}</span>
+                <span>Subtotal {formatCurrency(invoice.subtotalAmount)}</span>
+                <span>VAT {formatCurrency(invoice.vatAmount)}</span>
+                <strong>Total {formatCurrency(invoice.totalAmount)}</strong>
+              </div>
+              <div className="invoice-actions">
+                <button type="button" className="ghost" onClick={() => exportInvoicePdf(invoice)}>
+                  <Download size={15} /> Export PDF
+                </button>
+                {session.role === "provider" && !invoice.isPaid ? (
+                  <button type="button" disabled={loading} onClick={() => onMarkPaid(invoice.analyticsId)}>
+                    Mark paid
+                  </button>
+                ) : null}
+              </div>
+            </article>
+          ))
         ) : (
-          <p className="muted">Load analytics for this role.</p>
+          <section className="chart-panel">
+            <p className="muted">No invoices match the current filters.</p>
+          </section>
         )}
       </section>
     </main>
+  );
+}
+
+function InvoiceLine({ label, count, unit, amount }) {
+  return (
+    <div className="invoice-line">
+      <span>{label}</span>
+      <strong>{count}</strong>
+      <small>{formatCurrency(unit)} each</small>
+      <b>{formatCurrency(amount)}</b>
+    </div>
   );
 }
 

@@ -5,16 +5,21 @@ from datetime import date
 import repositories
 import schemas
 
-# Fixed cost charged to the provider per reservation event.
-COST_PER_RESERVATION = Decimal("1.00")
+SEARCH_SHOW_FEE = Decimal("0.01")
+CLICK_FEE = Decimal("0.10")
+RESERVATION_COMPLETED_FEE = Decimal("1.00")
+VAT_RATE = Decimal("0.24")
 
 
 # ── Event Service ────────────────────────────────────────────
 
 def process_event(db: Session, event: schemas.EventCreate) -> schemas.EventResponse:
-    cost = Decimal("0.00")
-    if event.eventType.upper() == "RESERVATION":
-        cost = COST_PER_RESERVATION
+    costs = {
+        "SEARCH": SEARCH_SHOW_FEE,
+        "CLICK": CLICK_FEE,
+        "RESERVATION": RESERVATION_COMPLETED_FEE,
+    }
+    cost = costs.get(event.eventType.upper(), Decimal("0.00"))
 
     db_event = repositories.create_event(db, event, cost)
     return repositories.event_to_response(db_event)
@@ -60,10 +65,24 @@ def get_global_analytics(
 def get_invoices_for_provider(
     db: Session,
     provider_id: int,
+    paid: bool | None = None,
+    sort: str = "newest",
 ) -> list[schemas.InvoiceResponse]:
-    invoices = repositories.get_invoices_for_provider(db, provider_id)
+    invoices = repositories.get_invoices_for_provider(db, provider_id, paid=paid, sort=sort)
     provider_name = repositories.get_provider_name(db, provider_id)
     return [repositories.invoice_to_response(inv, provider_name) for inv in invoices]
+
+
+def get_all_invoices(
+    db: Session,
+    paid: bool | None = None,
+    sort: str = "newest",
+) -> list[schemas.InvoiceResponse]:
+    invoices = repositories.get_all_invoices(db, paid=paid, sort=sort)
+    return [
+        repositories.invoice_to_response(invoice, repositories.get_provider_name(db, invoice.provider_id))
+        for invoice in invoices
+    ]
 
 
 def get_invoice_by_id(
@@ -83,24 +102,31 @@ def generate_invoice(
     start_date: date,
     end_date: date,
 ) -> schemas.InvoiceResponse:
-    # Return existing invoice if already generated for this period
-    existing = repositories.get_invoice_for_period(db, provider_id, start_date, end_date)
-    if existing:
-        provider_name = repositories.get_provider_name(db, provider_id)
-        return repositories.invoice_to_response(existing, provider_name)
+    events = repositories.get_billable_events_in_period(db, provider_id, start_date, end_date)
+    searches = sum(1 for event in events if event.event_type == "SEARCH")
+    clicks = sum(1 for event in events if event.event_type == "CLICK")
+    reservations = sum(1 for event in events if event.event_type == "RESERVATION")
+    subtotal_amount = sum((event.cost for event in events), Decimal("0.00"))
+    vat_amount = (subtotal_amount * VAT_RATE).quantize(Decimal("0.01"))
+    total_amount = subtotal_amount + vat_amount
 
-    # Calculate counts from events
-    searches = repositories.count_events_in_period(db, provider_id, "SEARCH", start_date, end_date)
-    clicks = repositories.count_events_in_period(db, provider_id, "CLICK", start_date, end_date)
-    reservations = repositories.count_events_in_period(db, provider_id, "RESERVATION", start_date, end_date)
-    total_amount = repositories.sum_cost_in_period(db, provider_id, start_date, end_date)
-
-    # Create and persist the invoice
-    invoice = repositories.create_invoice(
+    invoice = repositories.create_invoice_from_events(
         db, provider_id, start_date, end_date,
-        searches, clicks, reservations, total_amount,
+        searches, clicks, reservations, subtotal_amount, VAT_RATE, vat_amount,
+        total_amount, events,
     )
     provider_name = repositories.get_provider_name(db, provider_id)
+    return repositories.invoice_to_response(invoice, provider_name)
+
+
+def mark_invoice_paid(
+    db: Session,
+    invoice_id: int,
+) -> schemas.InvoiceResponse | None:
+    invoice = repositories.mark_invoice_paid(db, invoice_id)
+    if not invoice:
+        return None
+    provider_name = repositories.get_provider_name(db, invoice.provider_id)
     return repositories.invoice_to_response(invoice, provider_name)
 
 

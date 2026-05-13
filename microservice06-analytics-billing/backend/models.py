@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, Numeric, Date, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, String, Boolean, Numeric, Date, ForeignKey, DateTime, text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -16,11 +16,12 @@ class AnalyticsEvent(Base):
 
     event_id = Column(Integer, primary_key=True, index=True)
     provider_id = Column(Integer, ForeignKey("provider.provider_id", ondelete="CASCADE"), nullable=False)
-    event_time = Column(DateTime, nullable=False, server_default="CURRENT_TIMESTAMP", index=True)
+    event_time = Column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"), index=True)
     event_type = Column(String(50), nullable=False, index=True)
     point_id = Column(Integer, nullable=True)
     user_id = Column(Integer, nullable=True)
     event_metadata = Column("metadata", String(255), nullable=True)
+    event_key = Column(String(255), nullable=True, unique=True)
     cost = Column(Numeric(12, 2), default=0)
     is_paid = Column(Boolean, default=False)
 
@@ -37,7 +38,18 @@ class ProviderInvoice(Base):
     searches_count = Column(Integer, default=0)
     clicks_count = Column(Integer, default=0)
     reservations_count = Column(Integer, default=0)
+    subtotal_amount = Column(Numeric(12, 2), default=0)
+    vat_rate = Column(Numeric(5, 4), default=0.24)
+    vat_amount = Column(Numeric(12, 2), default=0)
     total_amount = Column(Numeric(12, 2), default=0)
     is_paid = Column(Boolean, default=False)
 
     provider = relationship("Provider")
+
+
+class BilledEventKey(Base):
+    __tablename__ = "billed_event_key"
+
+    event_key = Column(String(255), primary_key=True)
+    invoice_id = Column(Integer, nullable=True)
+    billed_at = Column(DateTime, nullable=False, server_default=text("CURRENT_TIMESTAMP"))

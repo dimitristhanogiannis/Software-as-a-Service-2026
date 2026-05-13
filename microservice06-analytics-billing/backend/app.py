@@ -14,6 +14,7 @@ from typing import List, Optional
 import uvicorn
 from fastapi import FastAPI, Depends, HTTPException, Query
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import models
@@ -24,7 +25,55 @@ from database import engine, get_db
 # Ensure tables exist (also handled by init.sql in Docker)
 models.Base.metadata.create_all(bind=engine)
 
+
+def ensure_schema_updates() -> None:
+    statements = [
+        "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2) DEFAULT 0",
+        "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS event_key VARCHAR(255)",
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ev_event_key_unique
+        ON analytics_event(event_key)
+        WHERE event_key IS NOT NULL
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS billed_event_key (
+            event_key VARCHAR(255) PRIMARY KEY,
+            invoice_id INTEGER,
+            billed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """,
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS searches_count INTEGER DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS clicks_count INTEGER DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS reservations_count INTEGER DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS subtotal_amount NUMERIC(12,2) DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(5,4) DEFAULT 0.24",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2) DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS total_amount NUMERIC(12,2) DEFAULT 0",
+        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE",
+        """
+        ALTER TABLE provider_invoice
+        DROP CONSTRAINT IF EXISTS provider_invoice_provider_id_period_start_date_period_end_date_key
+        """,
+    ]
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+
+
+ensure_schema_updates()
+
 app = FastAPI(title="Analytics and Billing Service", version="1.0.0")
+
+
+def reset_analytics_data_on_startup() -> None:
+    with engine.begin() as connection:
+        connection.execute(text("TRUNCATE analytics_event, provider_invoice, billed_event_key RESTART IDENTITY"))
+
+
+@app.on_event("startup")
+def reset_local_analytics_data() -> None:
+    reset_analytics_data_on_startup()
 
 
 # ── Health ────────────────────────────────────────────────────
@@ -73,13 +122,27 @@ def get_global_analytics(
 
 # ── Invoices ─────────────────────────────────────────────────
 
+@app.get("/api/v1/invoices", response_model=List[schemas.InvoiceResponse])
+def list_invoices(
+    paid: Optional[bool] = Query(None),
+    sort: str = Query("newest"),
+    db: Session = Depends(get_db),
+):
+    return services.get_all_invoices(db, paid=paid, sort=sort)
+
+
 @app.get("/api/v1/invoices/providers/{providerId}", response_model=List[schemas.InvoiceResponse])
-def list_provider_invoices(providerId: int, db: Session = Depends(get_db)):
+def list_provider_invoices(
+    providerId: int,
+    paid: Optional[bool] = Query(None),
+    sort: str = Query("newest"),
+    db: Session = Depends(get_db),
+):
     provider = models.Provider
     exists = db.query(provider).filter(provider.provider_id == providerId).first()
     if not exists:
         raise HTTPException(status_code=404, detail="Provider not found")
-    return services.get_invoices_for_provider(db, providerId)
+    return services.get_invoices_for_provider(db, providerId, paid=paid, sort=sort)
 
 
 @app.get("/api/v1/invoices/{invoiceId}", response_model=schemas.InvoiceResponse)
@@ -110,6 +173,14 @@ def generate_invoice(
         raise HTTPException(status_code=400, detail="periodStartDate must be before periodEndDate")
 
     return services.generate_invoice(db, request.providerId, start, end)
+
+
+@app.post("/api/v1/payments/invoices/{invoiceId}", response_model=schemas.InvoiceResponse)
+def pay_invoice(invoiceId: int, db: Session = Depends(get_db)):
+    invoice = services.mark_invoice_paid(db, invoiceId)
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return invoice
 
 
 if __name__ == "__main__":

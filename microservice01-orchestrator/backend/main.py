@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
@@ -194,31 +196,126 @@ def require_role(claims: dict[str, Any], *allowed_roles: str) -> None:
         raise HTTPException(403, f"Requires role: {', '.join(allowed_roles)}")
 
 
+def ev_user_claims_for_analytics(authorization: str | None) -> dict[str, Any] | None:
+    if not authorization:
+        return None
+    try:
+        claims = validate_token(authorization)
+    except HTTPException as exc:
+        print(f"[orchestrator] Analytics auth skipped: {exc.detail}")
+        return None
+    return claims if claims.get("role") == "ev_user" else None
+
+
 def emit_analytics_event(provider_id: int, event_type: str,
                          point_id: int | None = None,
                          user_id: int | None = None,
-                         metadata: str | None = None) -> None:
-    """Fire-and-forget analytics event to Analytics service."""
+                         metadata: str | None = None,
+                         event_key: str | None = None,
+                         event_time: str | None = None) -> None:
+    analytics_event_queue.put({
+        "providerId": provider_id,
+        "eventType": event_type,
+        "eventTime": event_time,
+        "pointId": point_id,
+        "userId": user_id,
+        "metadata": metadata,
+        "eventKey": event_key,
+    })
+
+
+def record_analytics_event(provider_id: int, event_type: str,
+                           point_id: int | None = None,
+                           user_id: int | None = None,
+                           metadata: str | None = None,
+                           event_key: str | None = None,
+                           event_time: str | None = None) -> None:
+    """Persist an analytics event synchronously when later work depends on it."""
     try:
         call_analytics("POST", "/api/v1/events", {
             "providerId": provider_id,
             "eventType": event_type,
+            "eventTime": event_time,
             "pointId": point_id,
             "userId": user_id,
             "metadata": metadata,
+            "eventKey": event_key,
         })
     except Exception as exc:
         print(f"[orchestrator] Analytics event emit failed: {exc}")
 
 
+analytics_event_queue: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
+
+
+def analytics_event_worker() -> None:
+    while True:
+        event = analytics_event_queue.get()
+        record_analytics_event(
+            event["providerId"],
+            event["eventType"],
+            point_id=event.get("pointId"),
+            user_id=event.get("userId"),
+            metadata=event.get("metadata"),
+            event_key=event.get("eventKey"),
+            event_time=event.get("eventTime"),
+        )
+
+
+@app.on_event("startup")
+def start_analytics_event_worker() -> None:
+    threading.Thread(target=analytics_event_worker, name="analytics-event-worker", daemon=True).start()
+
+
 # ── Provider ID lookup ────────────────────────────────────────
 
 PROVIDER_NAME_TO_ID = {"redPlug": 1, "greenPlug": 2, "bluePlug": 3}
+PROVIDER_ID_TO_NAME = {provider_id: name for name, provider_id in PROVIDER_NAME_TO_ID.items()}
 
 
 def provider_id_from_saasplug_id(saasplug_id: str) -> int | None:
     provider_name = saasplug_id.partition("-")[0]
     return PROVIDER_NAME_TO_ID.get(provider_name)
+
+
+def point_id_from_saasplug_id(saasplug_id: str) -> int | None:
+    try:
+        return int(str(saasplug_id).partition("-")[2] or 0)
+    except ValueError:
+        return None
+
+
+def sync_completed_reservations_for_invoice(provider_id: int, start_text: str, end_text: str) -> None:
+    provider_name = PROVIDER_ID_TO_NAME.get(provider_id)
+    if not provider_name:
+        return
+    try:
+        start = datetime.fromisoformat(start_text).date()
+        end = datetime.fromisoformat(end_text).date()
+    except ValueError:
+        return
+    try:
+        reservations = call_reservation("GET", "/api/v1/reservations", query={
+            "provider": provider_name,
+            "status": "completed",
+        })
+    except Exception as exc:
+        print(f"[orchestrator] Completed reservation sync skipped: {exc}")
+        return
+
+    for reservation in reservations if isinstance(reservations, list) else []:
+        completed_at = parse_datetime(reservation.get("reservationEndTime"))
+        if not completed_at or not (start <= completed_at.date() <= end):
+            continue
+        saasplug_id = str(reservation.get("saasPlugId") or "")
+        record_analytics_event(
+            provider_id,
+            "RESERVATION",
+            point_id=point_id_from_saasplug_id(saasplug_id),
+            user_id=reservation.get("userId"),
+            event_key=f"reservation:{reservation.get('reservationId')}",
+            event_time=reservation.get("reservationEndTime"),
+        )
 
 
 def provider_name_for_claims(claims: dict[str, Any]) -> str:
@@ -227,6 +324,15 @@ def provider_name_for_claims(claims: dict[str, Any]) -> str:
         raise HTTPException(403, "Provider account is missing providerId")
     provider = call_identity("GET", f"/api/v1/providers/{provider_id}")
     return provider["providerName"]
+
+
+def enforce_provider_id_access(claims: dict[str, Any], provider_id: int) -> None:
+    role = claims.get("role")
+    if role == "operator":
+        return
+    if role == "provider" and claims.get("providerId") == provider_id:
+        return
+    raise HTTPException(403, "Provider account can only access its own billing data")
 
 
 def enforce_reservation_access(claims: dict[str, Any], reservation: dict[str, Any]) -> None:
@@ -535,6 +641,7 @@ def search_points(
     lon: Optional[float] = Query(None),
     radiusKm: Optional[float] = Query(None),
     minCap: Optional[int] = Query(None),
+    authorization: Optional[str] = Header(None),
 ) -> Any:
     # Fetch normalized points from CPI, then delegate search/filtering to
     # stateless Search Points. CPI may use its cached_point table internally.
@@ -556,28 +663,41 @@ def search_points(
     }
     result = call_search("POST", "/api/v1/points/search", search_body)
 
-    # Emit SEARCH analytics events for each provider in results
-    seen_providers: set[str] = set()
-    for point in (result if isinstance(result, list) else []):
-        pname = point.get("provider")
-        if pname and pname not in seen_providers:
-            seen_providers.add(pname)
+    ev_claims = ev_user_claims_for_analytics(authorization)
+    if ev_claims:
+        # Track one search event per provider represented in an EV-user result.
+        # Analytics persistence is queued
+        # so the search response does not wait on billing writes.
+        seen_provider_ids: set[int] = set()
+        for point in (result if isinstance(result, list) else []):
+            pname = point.get("provider")
             pid = PROVIDER_NAME_TO_ID.get(pname)
-            if pid:
-                emit_analytics_event(pid, "SEARCH")
+            if pid and pid not in seen_provider_ids:
+                seen_provider_ids.add(pid)
+                emit_analytics_event(pid, "SEARCH", user_id=ev_claims.get("userId"))
 
     return result
 
 
 @app.get("/api/v1/points/{saasPlugId}")
-def get_point(saasPlugId: str) -> Any:
+def get_point(
+    saasPlugId: str,
+    trackClick: bool = Query(True),
+    authorization: Optional[str] = Header(None),
+) -> Any:
     result = call_cpi("GET", f"/api/v1/points/{saasPlugId}")
     result = apply_local_reservation_overlay([result])[0]
 
     # Emit CLICK analytics event
     pid = provider_id_from_saasplug_id(saasPlugId)
-    if pid:
-        emit_analytics_event(pid, "CLICK", point_id=int(saasPlugId.partition("-")[2] or 0))
+    ev_claims = ev_user_claims_for_analytics(authorization)
+    if pid and trackClick and ev_claims:
+        emit_analytics_event(
+            pid,
+            "CLICK",
+            point_id=int(saasPlugId.partition("-")[2] or 0),
+            user_id=ev_claims.get("userId"),
+        )
 
     return result
 
@@ -604,15 +724,6 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
         "reservationEndTime": cpi_result.get("reservationEndTime", ""),
         "billingFee": 0.0,
     })
-
-    # Step 3: Emit RESERVATION analytics event
-    pid = provider_id_from_saasplug_id(req.saasPlugId)
-    if pid and reservation_status == "reserved":
-        emit_analytics_event(
-            pid, "RESERVATION",
-            point_id=int(req.saasPlugId.partition("-")[2] or 0),
-            user_id=user_id,
-        )
 
     return reservation
 
@@ -644,11 +755,23 @@ def update_reservation_status(
     if reservation.get("status") != "reserved":
         raise HTTPException(400, "Only active reserved holds can be updated")
 
-    return call_reservation("PATCH", f"/api/v1/reservations/{reservationId}", {
+    result = call_reservation("PATCH", f"/api/v1/reservations/{reservationId}", {
         "status": requested_status,
         "reservationEndTime": utc_now_naive_iso(),
         "billingFee": 0.0,
     })
+    if result.get("status") == "completed":
+        pid = provider_id_from_saasplug_id(result.get("saasPlugId", ""))
+        if pid:
+            record_analytics_event(
+                pid,
+                "RESERVATION",
+                point_id=point_id_from_saasplug_id(result.get("saasPlugId", "")),
+                user_id=result.get("userId"),
+                event_key=f"reservation:{result.get('reservationId')}",
+                event_time=result.get("reservationEndTime"),
+            )
+    return result
 
 
 @app.get("/api/v1/reservations")
@@ -686,6 +809,7 @@ def get_provider_analytics(
 ) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
+    enforce_provider_id_access(claims, providerId)
     return call_analytics("GET", f"/api/v1/analytics/providers/{providerId}")
 
 
@@ -701,31 +825,55 @@ def get_global_analytics(
 
 # ── Billing & Invoices (UC05) ────────────────────────────────
 
+@app.get("/api/v1/invoices")
+def list_invoices(
+    authorization: str = Header(...),
+    paid: Optional[bool] = Query(None),
+    sort: str = Query("newest"),
+) -> Any:
+    claims = validate_token(authorization)
+    require_role(claims, "operator")
+    return call_analytics("GET", "/api/v1/invoices", query={"paid": paid, "sort": sort})
+
+
 @app.get("/api/v1/invoices/providers/{providerId}")
-def list_provider_invoices(providerId: int, authorization: str = Header(...)) -> Any:
+def list_provider_invoices(
+    providerId: int,
+    authorization: str = Header(...),
+    paid: Optional[bool] = Query(None),
+    sort: str = Query("newest"),
+) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
-    return call_analytics("GET", f"/api/v1/invoices/providers/{providerId}")
+    enforce_provider_id_access(claims, providerId)
+    return call_analytics("GET", f"/api/v1/invoices/providers/{providerId}",
+                          query={"paid": paid, "sort": sort})
 
 
 @app.get("/api/v1/invoices/{invoiceId}")
 def get_invoice(invoiceId: int, authorization: str = Header(...)) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
-    return call_analytics("GET", f"/api/v1/invoices/{invoiceId}")
+    invoice = call_analytics("GET", f"/api/v1/invoices/{invoiceId}")
+    enforce_provider_id_access(claims, invoice.get("providerId"))
+    return invoice
 
 
 @app.post("/api/v1/invoices/generate", status_code=201)
 def generate_invoice(req: InvoiceGenerateRequest, authorization: str = Header(...)) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
+    enforce_provider_id_access(claims, req.providerId)
+    sync_completed_reservations_for_invoice(req.providerId, req.periodStartDate, req.periodEndDate)
     return call_analytics("POST", "/api/v1/invoices/generate", req.model_dump())
 
 
 @app.post("/api/v1/payments/invoices/{invoiceId}")
 def pay_invoice(invoiceId: int, authorization: str = Header(...)) -> Any:
     claims = validate_token(authorization)
-    require_role(claims, "provider", "operator")
+    require_role(claims, "provider")
+    invoice = call_analytics("GET", f"/api/v1/invoices/{invoiceId}")
+    enforce_provider_id_access(claims, invoice.get("providerId"))
     return call_analytics("POST", f"/api/v1/payments/invoices/{invoiceId}")
 
 

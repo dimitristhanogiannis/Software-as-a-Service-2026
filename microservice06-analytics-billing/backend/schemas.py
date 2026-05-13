@@ -9,9 +9,11 @@ from decimal import Decimal
 class EventCreate(BaseModel):
     providerId: int
     eventType: str
+    eventTime: Optional[datetime] = None
     pointId: Optional[int] = None
     userId: Optional[int] = None
     metadata: Optional[str] = None
+    eventKey: Optional[str] = None
 
 
 class ProviderRegisterRequest(BaseModel):
@@ -35,6 +37,7 @@ class EventResponse(BaseModel):
     pointId: Optional[int] = None
     userId: Optional[int] = None
     metadata: Optional[str] = None
+    eventKey: Optional[str] = None
     cost: Decimal
     isPaid: bool
 
@@ -62,5 +65,14 @@ class InvoiceResponse(BaseModel):
     searchesCount: int
     clicksCount: int
     reservationsCount: int
+    searchUnitFee: Decimal
+    clickUnitFee: Decimal
+    reservationUnitFee: Decimal
+    searchesAmount: Decimal
+    clicksAmount: Decimal
+    reservationsAmount: Decimal
+    subtotalAmount: Decimal
+    vatRate: Decimal
+    vatAmount: Decimal
     totalAmount: Decimal
     isPaid: bool
