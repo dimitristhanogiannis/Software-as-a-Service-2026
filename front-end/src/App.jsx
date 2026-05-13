@@ -33,7 +33,8 @@ const initialFilters = {
 
 const providerOptions = ["redPlug", "greenPlug", "bluePlug"];
 const statusOptions = ["AVAILABLE", "RESERVED", "UNKNOWN"];
-const HOLD_MINUTES = 30;
+const DEFAULT_HOLD_MINUTES = 60;
+const MIN_HOLD_MINUTES = 1;
 
 const palette = {
   AVAILABLE: "#22c55e",
@@ -85,6 +86,26 @@ function statusColor(status) {
   return palette[String(status || "").toUpperCase()] || palette.UNKNOWN;
 }
 
+function parseReservationDuration(value) {
+  const normalized = String(value).trim();
+  if (!normalized) return null;
+  if (!/^\d+$/.test(normalized)) return null;
+  const minutes = Number(normalized);
+  if (!Number.isSafeInteger(minutes) || minutes < MIN_HOLD_MINUTES) return null;
+  return minutes;
+}
+
+function reservationDurationError(value) {
+  const normalized = String(value).trim();
+  if (!normalized) return "Duration is required.";
+  if (!/^\d+$/.test(normalized)) return "Duration must be a whole number of minutes.";
+  const minutes = Number(normalized);
+  if (!Number.isSafeInteger(minutes) || minutes < MIN_HOLD_MINUTES) {
+    return `Duration must be at least ${MIN_HOLD_MINUTES} minute.`;
+  }
+  return "";
+}
+
 function pointLabel(point) {
   return point.locationName || point.address || point.saasPlugId;
 }
@@ -126,6 +147,7 @@ function App() {
   const [reservations, setReservations] = useState([]);
   const [activeHolds, setActiveHolds] = useState([]);
   const [reservationStatus, setReservationStatus] = useState("");
+  const [reservationDuration, setReservationDuration] = useState(String(DEFAULT_HOLD_MINUTES));
   const [analytics, setAnalytics] = useState(null);
   const [appStatus, setAppStatus] = useState(null);
   const [statusLoading, setStatusLoading] = useState(false);
@@ -245,13 +267,37 @@ function App() {
     try {
       const data = await request(`/api/v1/points/${encodeURIComponent(saasPlugId)}`);
       setSelectedPoint(data);
+      return data;
     } catch (err) {
       setError(err.message);
+      return null;
+    }
+  }
+
+  async function refreshPointAfterReservationChange(saasPlugId) {
+    setError("");
+    try {
+      const data = await request(`/api/v1/points/${encodeURIComponent(saasPlugId)}`);
+      setSelectedPoint(data);
+      setPoints((current) =>
+        current.map((point) => (point.saasPlugId === data.saasPlugId ? { ...point, ...data } : point)),
+      );
+      return data;
+    } catch (err) {
+      setError(err.message);
+      return null;
     }
   }
 
   async function reservePoint() {
     if (!selectedPoint || !session) return;
+    const durationMinutes = parseReservationDuration(reservationDuration);
+    if (!durationMinutes) {
+      setMessage("");
+      setError(reservationDurationError(reservationDuration));
+      return;
+    }
+
     setLoading(true);
     setError("");
     setMessage("");
@@ -261,14 +307,13 @@ function App() {
         auth: true,
         body: JSON.stringify({
           saasPlugId: selectedPoint.saasPlugId,
-          durationMinutes: HOLD_MINUTES,
+          durationMinutes,
         }),
       });
       setMessage(`Reservation ${reservation.reservationId} is ${reservation.status}`);
-      await loadPointDetails(selectedPoint.saasPlugId);
+      await refreshPointAfterReservationChange(selectedPoint.saasPlugId);
       await loadReservations();
       await loadActiveHolds();
-      await loadPoints();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -323,8 +368,7 @@ function App() {
       setMessage(`Reservation ${result.reservationId} marked ${result.status}`);
       await loadActiveHolds();
       await loadReservations();
-      if (selectedPoint) await loadPointDetails(selectedPoint.saasPlugId);
-      await loadPoints();
+      if (selectedPoint) await refreshPointAfterReservationChange(selectedPoint.saasPlugId);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -502,6 +546,9 @@ function App() {
                 <PointDetails
                   session={session}
                   point={selectedPoint}
+                  reservationDuration={reservationDuration}
+                  reservationDurationError={reservationDurationError(reservationDuration)}
+                  onReservationDurationChange={setReservationDuration}
                   onReserve={reservePoint}
                 />
                 {session.role === "operator" ? (
@@ -618,6 +665,7 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
   const userLayerRef = useRef(null);
   const onSelectRef = useRef(onSelect);
   const nodeRef = useRef(null);
+  const fittedBoundsKeyRef = useRef("");
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -680,7 +728,18 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
         }
       }
     }
-    if (bounds.length) mapRef.current.fitBounds(bounds, { padding: [28, 28], maxZoom: 14 });
+    const pointBoundsKey = points
+      .map((point) => `${point.saasPlugId}:${point.latitude ?? ""}:${point.longitude ?? ""}`)
+      .sort()
+      .join("|");
+    const locationBoundsKey = userLocation
+      ? `${userLocation.lat}:${userLocation.lon}:${radiusKm || ""}`
+      : `:${radiusKm || ""}`;
+    const boundsKey = `${pointBoundsKey}::${locationBoundsKey}`;
+    if (bounds.length && boundsKey !== fittedBoundsKeyRef.current) {
+      mapRef.current.fitBounds(bounds, { padding: [28, 28], maxZoom: 14 });
+      fittedBoundsKeyRef.current = boundsKey;
+    }
   }, [points, userLocation, radiusKm]);
 
   useEffect(() => {
@@ -712,7 +771,14 @@ function reserveBlockReason(point, session) {
   return "";
 }
 
-function PointDetails({ session, point, onReserve }) {
+function PointDetails({
+  session,
+  point,
+  reservationDuration,
+  reservationDurationError,
+  onReservationDurationChange,
+  onReserve,
+}) {
   if (!point) {
     return (
       <section className="panel empty">
@@ -724,7 +790,7 @@ function PointDetails({ session, point, onReserve }) {
   }
 
   const blockedReason = reserveBlockReason(point, session);
-  const canReserve = !blockedReason;
+  const canReserve = !blockedReason && !reservationDurationError;
 
   return (
     <section className="panel">
@@ -745,14 +811,25 @@ function PointDetails({ session, point, onReserve }) {
         <Fact label="Reserved until" value={point.reservationEndTime || "Not reserved"} />
       </div>
       <div className="reserve-row">
-        <div className="hold-duration">
-          <span>Hold</span>
-          <strong>{HOLD_MINUTES} minutes</strong>
-        </div>
+        <label className="hold-duration">
+          <span>Duration</span>
+          <input
+            type="number"
+            min={MIN_HOLD_MINUTES}
+            step="1"
+            inputMode="numeric"
+            value={reservationDuration}
+            onChange={(event) => onReservationDurationChange(event.target.value)}
+            disabled={Boolean(blockedReason)}
+          />
+        </label>
         <button disabled={!canReserve} onClick={onReserve}>
           Reserve point
         </button>
       </div>
+      {!blockedReason && reservationDurationError ? (
+        <p className="reserve-note">{reservationDurationError}</p>
+      ) : null}
       {blockedReason ? <p className="reserve-note">{blockedReason}</p> : null}
     </section>
   );

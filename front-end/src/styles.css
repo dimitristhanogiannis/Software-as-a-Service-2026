@@ -687,7 +687,9 @@ p {
   text-transform: uppercase;
 }
 
-.hold-duration strong {
+.hold-duration input {
+  min-height: 31px;
+  padding: 5px 8px;
   font-size: 13px;
 }
 
