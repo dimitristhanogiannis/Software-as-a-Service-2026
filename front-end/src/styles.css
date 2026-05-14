@@ -231,6 +231,34 @@ p {
   padding: 26px;
 }
 
+.auth-toggle {
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-transform: none;
+}
+
+.link-button {
+  display: inline;
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--accent);
+  background: transparent;
+  font-weight: 700;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+  color: var(--accent-strong);
+  background: transparent;
+}
+
 .login-card h2,
 .panel h3,
 .toolbar h2 {

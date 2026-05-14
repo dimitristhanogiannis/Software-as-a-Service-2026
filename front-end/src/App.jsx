@@ -18,6 +18,7 @@ import {
   MapPin,
   RefreshCw,
   ShieldCheck,
+  UserPlus,
   Users,
   XCircle,
 } from "lucide-react";
@@ -161,7 +162,9 @@ function App() {
   const baseUrl = DEFAULT_ORCHESTRATOR_URL;
   const [activeView, setActiveView] = useState("points");
   const [session, setSession] = useState(null);
+  const [authMode, setAuthMode] = useState("login");
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
+  const [signupForm, setSignupForm] = useState({ username: "", email: "", password: "", confirmPassword: "" });
   const [filters, setFilters] = useState(initialFilters);
   const [userLocation, setUserLocation] = useState(null);
   const [locating, setLocating] = useState(false);
@@ -218,6 +221,43 @@ function App() {
       });
       setSession(data);
       setMessage(`Signed in as ${data.username} (${data.role})`);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function signup(event) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    if (signupForm.password !== signupForm.confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    if (signupForm.password.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    try {
+      await request("/api/v1/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          username: signupForm.username,
+          email: signupForm.email,
+          password: signupForm.password,
+        }),
+      });
+      // Auto-login after successful registration
+      const data = await request("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          username: signupForm.username,
+          password: signupForm.password,
+        }),
+      });
+      setSession(data);
+      setMessage(`Account created! Signed in as ${data.username}`);
+      setSignupForm({ username: "", email: "", password: "", confirmPassword: "" });
     } catch (err) {
       setError(err.message);
     }
@@ -577,35 +617,101 @@ function App() {
 
       {!session ? (
         <section className="login-view">
-          <form className="login-card" onSubmit={login}>
-            <div className="card-title">
-              <ShieldCheck size={26} />
-              <div>
-                <h2>Sign in</h2>
-                <p>Access your saasPlug workspace.</p>
+          {authMode === "login" ? (
+            <form className="login-card" onSubmit={login}>
+              <div className="card-title">
+                <ShieldCheck size={26} />
+                <div>
+                  <h2>Sign in</h2>
+                  <p>Access your saasPlug workspace.</p>
+                </div>
               </div>
-            </div>
-            <label>
-              Username
-              <input
-                value={loginForm.username}
-                onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })}
-                autoComplete="username"
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                value={loginForm.password}
-                onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })}
-                autoComplete="current-password"
-              />
-            </label>
-            <button type="submit">
-              <LogIn size={16} /> Sign in
-            </button>
-          </form>
+              <label>
+                Username
+                <input
+                  value={loginForm.username}
+                  onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })}
+                  autoComplete="username"
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={loginForm.password}
+                  onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })}
+                  autoComplete="current-password"
+                />
+              </label>
+              <button type="submit">
+                <LogIn size={16} /> Sign in
+              </button>
+              <p className="auth-toggle">
+                Don&apos;t have an account?{" "}
+                <button type="button" className="link-button" onClick={() => { setAuthMode("signup"); setError(""); setMessage(""); }}>
+                  Sign up
+                </button>
+              </p>
+            </form>
+          ) : (
+            <form className="login-card" onSubmit={signup}>
+              <div className="card-title">
+                <UserPlus size={26} />
+                <div>
+                  <h2>Create account</h2>
+                  <p>Sign up as an EV user to find &amp; reserve charging points.</p>
+                </div>
+              </div>
+              <label>
+                Username
+                <input
+                  value={signupForm.username}
+                  onChange={(event) => setSignupForm({ ...signupForm, username: event.target.value })}
+                  autoComplete="username"
+                  required
+                />
+              </label>
+              <label>
+                Email
+                <input
+                  type="email"
+                  value={signupForm.email}
+                  onChange={(event) => setSignupForm({ ...signupForm, email: event.target.value })}
+                  autoComplete="email"
+                  required
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={signupForm.password}
+                  onChange={(event) => setSignupForm({ ...signupForm, password: event.target.value })}
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+              <label>
+                Confirm password
+                <input
+                  type="password"
+                  value={signupForm.confirmPassword}
+                  onChange={(event) => setSignupForm({ ...signupForm, confirmPassword: event.target.value })}
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+              <button type="submit">
+                <UserPlus size={16} /> Create account
+              </button>
+              <p className="auth-toggle">
+                Already have an account?{" "}
+                <button type="button" className="link-button" onClick={() => { setAuthMode("login"); setError(""); setMessage(""); }}>
+                  Sign in
+                </button>
+              </p>
+            </form>
+          )}
         </section>
       ) : (
         <>
