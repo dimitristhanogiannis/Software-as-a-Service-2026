@@ -49,6 +49,16 @@ const palette = {
   UNKNOWN: "#64748b",
 };
 
+const providerPalette = {
+  redPlug: "#ef4444",
+  greenPlug: "#22c55e",
+  bluePlug: "#3b82f6",
+};
+
+function providerColor(provider) {
+  return providerPalette[provider] || "#cbd5e1";
+}
+
 function buildQuery(filters) {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
@@ -906,11 +916,12 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
     const bounds = [];
     points.forEach((point) => {
       if (point.latitude == null || point.longitude == null) return;
-      const color = statusColor(point.status);
+      const statColor = statusColor(point.status);
+      const provColor = providerColor(point.provider);
       const marker = L.marker([point.latitude, point.longitude], {
         icon: L.divIcon({
           className: "point-marker",
-          html: `<span style="--marker-color:${color}"></span>`,
+          html: `<span style="--status-color:${statColor}; --provider-color:${provColor}"></span>`,
           iconSize: [26, 26],
           iconAnchor: [13, 24],
         }),
@@ -967,11 +978,23 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
     <div className="map-wrap">
       <div ref={nodeRef} className="map" />
       <div className="map-legend">
-        {statusOptions.map((status) => (
-          <span key={status}>
-            <i style={{ background: statusColor(status) }} /> {status}
-          </span>
-        ))}
+        <div className="legend-section">
+          <span className="legend-label">Status</span>
+          {statusOptions.map((status) => (
+            <span key={status}>
+              <i style={{ border: `3px solid ${statusColor(status)}`, background: '#fff' }} /> {status}
+            </span>
+          ))}
+        </div>
+        <div className="legend-separator" />
+        <div className="legend-section">
+          <span className="legend-label">Provider</span>
+          {providerOptions.map((provider) => (
+            <span key={provider}>
+              <i style={{ background: providerColor(provider) }} /> {provider}
+            </span>
+          ))}
+        </div>
       </div>
     </div>
   );
