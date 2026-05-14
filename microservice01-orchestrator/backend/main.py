@@ -350,6 +350,34 @@ def enforce_reservation_access(claims: dict[str, Any], reservation: dict[str, An
     raise HTTPException(403, "Unsupported role for reservation access")
 
 
+def enrich_reservations_with_user_info(
+    reservations: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Attach evUsername and evEmail to each reservation by looking up user IDs
+    in the Identity service.  Unknown users are silently skipped."""
+    user_ids = {r.get("userId") for r in reservations if r.get("userId")}
+    if not user_ids:
+        return reservations
+
+    user_cache: dict[int, dict[str, Any]] = {}
+    for uid in user_ids:
+        try:
+            profile = call_identity("GET", f"/api/v1/users/{uid}")
+            user_cache[uid] = profile
+        except Exception as exc:
+            print(f"[orchestrator] User lookup {uid} skipped: {exc}")
+
+    enriched = []
+    for r in reservations:
+        r_copy = dict(r)
+        profile = user_cache.get(r.get("userId"))
+        if profile:
+            r_copy["evUsername"] = profile.get("username")
+            r_copy["evEmail"] = profile.get("email")
+        enriched.append(r_copy)
+    return enriched
+
+
 def status_from_call(name: str, base_url: str) -> dict[str, Any]:
     try:
         payload = call_service(base_url, "GET", "/api/v1/health")
@@ -795,9 +823,15 @@ def list_reservations(
     elif role != "operator":
         raise HTTPException(403, "Unsupported role for reservation access")
 
-    return call_reservation("GET", "/api/v1/reservations", query={
+    reservations = call_reservation("GET", "/api/v1/reservations", query={
         "userId": userId, "provider": provider, "status": status,
     })
+
+    # Enrich with EV user contact info for providers and operators
+    if role in ("provider", "operator") and isinstance(reservations, list):
+        reservations = enrich_reservations_with_user_info(reservations)
+
+    return reservations
 
 
 # ── Analytics (UC04, UC06) ───────────────────────────────────

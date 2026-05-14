@@ -1180,7 +1180,8 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
                 <th>ID</th>
                 <th>Point</th>
                 {session.role !== "provider" ? <th>Provider</th> : null}
-                {session.role !== "ev_user" ? <th>User ID</th> : null}
+                {session.role !== "ev_user" ? <th>EV User</th> : null}
+                {session.role !== "ev_user" ? <th>Email</th> : null}
                 <th>Status</th>
                 <th>Start</th>
                 <th>End</th>
@@ -1192,7 +1193,8 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
                   <td>{reservation.reservationId}</td>
                   <td>{reservation.saasPlugId}</td>
                   {session.role !== "provider" ? <td>{reservation.provider}</td> : null}
-                  {session.role !== "ev_user" ? <td>{reservation.userId}</td> : null}
+                  {session.role !== "ev_user" ? <td>{reservation.evUsername || reservation.userId}</td> : null}
+                  {session.role !== "ev_user" ? <td>{reservation.evEmail || "--"}</td> : null}
                   <td>
                     <span className="pill">{reservation.status}</span>
                   </td>
