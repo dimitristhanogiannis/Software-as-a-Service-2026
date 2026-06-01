@@ -6,8 +6,8 @@ from datetime import date, datetime
 import models
 import schemas
 
-SEARCH_SHOW_FEE = Decimal("0.01")
-CLICK_FEE = Decimal("0.10")
+SEARCH_SHOW_FEE = Decimal("0.00")
+CLICK_FEE = Decimal("0.00")
 RESERVATION_COMPLETED_FEE = Decimal("1.00")
 
 
@@ -302,7 +302,7 @@ def sum_cost_in_period(
     )
 
 
-def get_billable_events_in_period(
+def get_billable_reservation_events_in_period(
     db: Session,
     provider_id: int,
     start_date: date,
@@ -314,7 +314,7 @@ def get_billable_events_in_period(
             models.AnalyticsEvent.provider_id == provider_id,
             func.date(models.AnalyticsEvent.event_time) >= start_date,
             func.date(models.AnalyticsEvent.event_time) <= end_date,
-            models.AnalyticsEvent.event_type.in_(("SEARCH", "CLICK", "RESERVATION")),
+            models.AnalyticsEvent.event_type == "RESERVATION",
         )
         .order_by(models.AnalyticsEvent.event_time.asc())
         .all()

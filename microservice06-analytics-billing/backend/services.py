@@ -5,8 +5,8 @@ from datetime import date
 import repositories
 import schemas
 
-SEARCH_SHOW_FEE = Decimal("0.01")
-CLICK_FEE = Decimal("0.10")
+SEARCH_SHOW_FEE = Decimal("0.00")
+CLICK_FEE = Decimal("0.00")
 RESERVATION_COMPLETED_FEE = Decimal("1.00")
 VAT_RATE = Decimal("0.24")
 
@@ -102,9 +102,9 @@ def generate_invoice(
     start_date: date,
     end_date: date,
 ) -> schemas.InvoiceResponse:
-    events = repositories.get_billable_events_in_period(db, provider_id, start_date, end_date)
-    searches = sum(1 for event in events if event.event_type == "SEARCH")
-    clicks = sum(1 for event in events if event.event_type == "CLICK")
+    events = repositories.get_billable_reservation_events_in_period(db, provider_id, start_date, end_date)
+    searches = 0
+    clicks = 0
     reservations = sum(1 for event in events if event.event_type == "RESERVATION")
     subtotal_amount = sum((event.cost for event in events), Decimal("0.00"))
     vat_amount = (subtotal_amount * VAT_RATE).quantize(Decimal("0.01"))

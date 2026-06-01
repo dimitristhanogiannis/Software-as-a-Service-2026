@@ -1424,7 +1424,7 @@ function invoiceProviderOptionsFor(session) {
 }
 
 function invoiceActivityCount(invoice) {
-  return Number(invoice.searchesCount || 0) + Number(invoice.clicksCount || 0) + Number(invoice.reservationsCount || 0);
+  return Number(invoice.reservationsCount || 0);
 }
 
 function escapeHtml(value) {
@@ -1475,8 +1475,6 @@ function exportInvoicePdf(invoice) {
             <tr><th>Line item</th><th>Count</th><th>Unit fee</th><th>Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Searches</td><td>${escapeHtml(invoice.searchesCount)}</td><td>${formatCurrency(invoice.searchUnitFee)}</td><td>${formatCurrency(invoice.searchesAmount)}</td></tr>
-            <tr><td>Point clicks</td><td>${escapeHtml(invoice.clicksCount)}</td><td>${formatCurrency(invoice.clickUnitFee)}</td><td>${formatCurrency(invoice.clicksAmount)}</td></tr>
             <tr><td>Completed reservations</td><td>${escapeHtml(invoice.reservationsCount)}</td><td>${formatCurrency(invoice.reservationUnitFee)}</td><td>${formatCurrency(invoice.reservationsAmount)}</td></tr>
           </tbody>
           <tfoot>
@@ -1519,7 +1517,7 @@ function AnalyticsPage({
       <section className="page-head">
         <div>
           <h2>{session.role === "operator" ? "Global Analytics & Billing" : "Provider Analytics & Billing"}</h2>
-          <p>Invoices consume billable EV-user analytics events for their selected period.</p>
+          <p>Invoices consume billable completed reservations for their selected period.</p>
         </div>
         <button onClick={onRefresh}>
           <RefreshCw size={16} /> Refresh
@@ -1530,15 +1528,15 @@ function AnalyticsPage({
         <section className="dashboard-grid">
           {"totalEvents" in analytics ? (
             <>
-              <MetricCard label="Open events" value={analytics.totalEvents} helper="Not yet invoiced" />
-              <MetricCard label="Searches" value={analytics.eventsByType?.SEARCH || 0} helper="Uninvoiced" />
-              <MetricCard label="Clicks" value={analytics.eventsByType?.CLICK || 0} helper="Uninvoiced" />
+              <MetricCard label="Open events" value={analytics.totalEvents} helper="Tracked analytics" />
+              <MetricCard label="Searches" value={analytics.eventsByType?.SEARCH || 0} helper="Analytics only" />
+              <MetricCard label="Clicks" value={analytics.eventsByType?.CLICK || 0} helper="Analytics only" />
               <MetricCard label="Reservations" value={analytics.eventsByType?.RESERVATION || 0} helper="Completed, uninvoiced" />
             </>
           ) : (
             <>
-              <MetricCard label="Searches" value={analytics.totalSearches} helper="Uninvoiced" />
-              <MetricCard label="Clicks" value={analytics.totalClicks} helper="Uninvoiced" />
+              <MetricCard label="Searches" value={analytics.totalSearches} helper="Analytics only" />
+              <MetricCard label="Clicks" value={analytics.totalClicks} helper="Analytics only" />
               <MetricCard label="Reservations" value={analytics.totalReservations} helper="Completed, uninvoiced" />
               <MetricCard label="Provider" value={analytics.providerName} helper={`ID ${analytics.providerId}`} />
             </>
@@ -1620,12 +1618,10 @@ function AnalyticsPage({
                 <span className={`pill ${invoice.isPaid ? "paid" : ""}`}>{invoice.isPaid ? "Paid" : "Unpaid"}</span>
               </div>
               <div className="invoice-breakdown">
-                <InvoiceLine label="Searches" count={invoice.searchesCount} unit={invoice.searchUnitFee} amount={invoice.searchesAmount} />
-                <InvoiceLine label="Clicks" count={invoice.clicksCount} unit={invoice.clickUnitFee} amount={invoice.clicksAmount} />
                 <InvoiceLine label="Completed reservations" count={invoice.reservationsCount} unit={invoice.reservationUnitFee} amount={invoice.reservationsAmount} />
               </div>
               <div className="invoice-totals">
-                <span>Activity {invoiceActivityCount(invoice)}</span>
+                <span>Reservations {invoiceActivityCount(invoice)}</span>
                 <span>Subtotal {formatCurrency(invoice.subtotalAmount)}</span>
                 <span>VAT {formatCurrency(invoice.vatAmount)}</span>
                 <strong>Total {formatCurrency(invoice.totalAmount)}</strong>
