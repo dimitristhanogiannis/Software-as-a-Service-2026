@@ -62,13 +62,18 @@ all six backend containers, and all four database containers.
 The web UI is available at **http://localhost:8081** once the stack is up.
 
 If the CPI database volume already existed before the `provider_config` and
-`cached_point` schema was added, apply the current schema once:
+`cached_point` schema was added, or before `provider_config.api_type` was
+added, apply the current schema once:
 
 ```bash
 docker compose exec -T charging-points-interface-db \
   psql -U cpi_user -d charging_points_interface_db \
   -f /docker-entrypoint-initdb.d/init.sql
 ```
+
+Provider rows are no longer seeded into any database. To test provider
+registration from a clean state, recreate the DB volumes or delete old
+development provider rows left by an earlier stack.
 
 ## Host ports (for debugging from the host machine)
 

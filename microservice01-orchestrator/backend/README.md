@@ -23,3 +23,9 @@ Public entry point and orchestration layer for the client UI.
 - `GET /api/v1/invoices/providers/{providerId}`
 - `POST /api/v1/payments/invoices/{invoiceId}`
 - `POST /api/v1/exports/providers/{providerId}/logs`
+
+Provider registration creates the Identity provider account, verifies/registers
+the CPI provider config, and forwards the real provider ID/name to Search,
+Reservation, and Analytics. The request includes an `apiType` selecting one of
+the three supported provider API structures and a `brandColor` used by the
+frontend map.

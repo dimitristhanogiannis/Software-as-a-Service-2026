@@ -4,11 +4,12 @@
 
 Integration backend for provider charging-point APIs and their stored endpoint metadata.
 It exposes the internal unified saasPlug charging-points API and adapts
-redPlug, greenPlug and bluePlug responses into one response shape.
+registered provider responses into one response shape using one of three
+supported API structures.
 
 ## Responsibilities
 
-- call redPlug, greenPlug and bluePlug with the team API key
+- call registered provider APIs with the team API key or a per-provider API key
 - normalize provider-specific point schemas into `UnifiedPoint`
 - route reservation requests to the provider owning the selected point
 - generate unified IDs in the form `{provider}-{originalId}`
@@ -16,7 +17,7 @@ redPlug, greenPlug and bluePlug responses into one response shape.
 
 ## Data
 
-- provider API base URLs from `provider_config`
+- provider API base URLs and API structure type from `provider_config`
 - active provider flags and auth type from `provider_config`
 - team API key from `SOFTLAB_API_KEY`, with optional per-provider override in `provider_config.api_key`
 - normalized point cache in `cached_point`
@@ -42,7 +43,7 @@ docker compose up -d charging-points-interface-backend
 GET /api/v1/health
 GET /api/v1/providers
 GET /api/v1/points
-GET /api/v1/points?provider=redPlug
+GET /api/v1/points?provider={providerName}
 GET /api/v1/points?status=AVAILABLE
 GET /api/v1/points/{saasPlugId}
 POST /api/v1/points/{saasPlugId}/reserve
@@ -77,6 +78,10 @@ The service reads active provider connection data from:
 provider_config
 ```
 
+Providers are created by the registration flow. Each `provider_config` row
+stores the real provider name plus an `api_type` value selecting the compatible
+Type 1, Type 2, or Type 3 adapter.
+
 It writes normalized charging-point snapshots to:
 
 ```text
@@ -84,9 +89,9 @@ cached_point
 ```
 
 If the database is unavailable during local direct execution, the service
-falls back to the provider URLs from environment variables. In Docker
-Compose, the service waits for `charging-points-interface-db` before
-starting.
+falls back to the provider URLs from environment variables. In Docker Compose,
+the service waits for `charging-points-interface-db` before starting; an empty
+provider_config table means no providers are active until registration.
 
 Cache reads use `CACHE_TTL_SECONDS` / `CPI_CACHE_TTL_SECONDS` from Compose.
 The default is 60 seconds. Provider APIs remain authoritative; the cache is

@@ -11,6 +11,7 @@
 - produce global analytics για operator
 - support filters ανά provider, period, city και status
 - create provider invoice summaries
+- register providers forwarded by the orchestrator during onboarding
 
 ## Reads
 

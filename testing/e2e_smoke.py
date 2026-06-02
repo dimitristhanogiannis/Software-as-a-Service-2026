@@ -13,7 +13,7 @@ Business flows are exercised through the orchestrator. Direct service health
 checks are used only to give faster diagnostics when a container is not ready.
 
 Search filters covered by the orchestrator endpoint:
-- provider: redPlug, greenPlug, bluePlug
+- provider: registered provider names
 - status: AVAILABLE, RESERVED, UNKNOWN
 - minCap: minimum charging capacity
 - minLat, maxLat, minLon, maxLon: bounding box
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -63,10 +64,33 @@ DIRECT_HEALTH_TARGETS = {
     "analytics-billing": "http://localhost:8086/api/v1/health",
 }
 
-PROVIDER_LOGINS = {
-    "redPlug": "redPlug123",
-    "greenPlug": "greenPlug123",
-    "bluePlug": "bluePlug123",
+SETUP_ENV_FILE = REPO_ROOT / "setup/.env"
+
+PROVIDER_SIGNUPS = {
+    "smokeRedPlug": {
+        "password": "smokeRedPlug123",
+        "email": "smoke-red@example.test",
+        "vatNumber": "SMOKE-RED",
+        "brandColor": "#ef4444",
+        "api_url_env": "REDPLUG_API_URL",
+        "apiType": "redPlug",
+    },
+    "smokeGreenPlug": {
+        "password": "smokeGreenPlug123",
+        "email": "smoke-green@example.test",
+        "vatNumber": "SMOKE-GREEN",
+        "brandColor": "#22c55e",
+        "api_url_env": "GREENPLUG_API_URL",
+        "apiType": "greenPlug",
+    },
+    "smokeBluePlug": {
+        "password": "smokeBluePlug123",
+        "email": "smoke-blue@example.test",
+        "vatNumber": "SMOKE-BLUE",
+        "brandColor": "#3b82f6",
+        "api_url_env": "BLUEPLUG_API_URL",
+        "apiType": "bluePlug",
+    },
 }
 
 EV_USER_LOGINS = {
@@ -195,7 +219,7 @@ def redact_sensitive(value: Any) -> Any:
 
 def format_for_http_log(value: Any) -> str:
     try:
-        rendered = json.dumps(redact_sensitive(value), ensure_ascii=False, sort_keys=True)
+        rendered = json.dumps(redact_sensitive(value), ensure_ascii=True, sort_keys=True)
     except TypeError:
         rendered = repr(redact_sensitive(value))
 
@@ -337,6 +361,38 @@ def assert_true(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def read_setup_env() -> dict[str, str]:
+    values: dict[str, str] = {}
+    if SETUP_ENV_FILE.exists():
+        for raw_line in SETUP_ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip("\"'")
+    for key, value in os.environ.items():
+        values[key] = value
+    return values
+
+
+def provider_signup_body(provider_name: str, config: dict[str, str], env: dict[str, str]) -> dict[str, Any]:
+    api_base_url = env.get(config["api_url_env"])
+    api_key = env.get("SOFTLAB_API_KEY")
+    assert_true(bool(api_base_url), f"{config['api_url_env']} is missing from setup/.env")
+    assert_true(bool(api_key), "SOFTLAB_API_KEY is missing from setup/.env")
+    return {
+        "providerName": provider_name,
+        "email": config["email"],
+        "password": config["password"],
+        "vatNumber": config["vatNumber"],
+        "brandColor": config["brandColor"],
+        "apiBaseUrl": api_base_url,
+        "apiKey": api_key,
+        "authType": "Bearer",
+        "apiType": config["apiType"],
+    }
+
+
 def apply_identity_seed_data() -> None:
     print("[repair] applying current Identity schema and seed data")
     result = subprocess.run(
@@ -448,6 +504,53 @@ def login(
     return result
 
 
+def ensure_provider_signup(
+    base_url: str,
+    provider_name: str,
+    config: dict[str, str],
+    env: dict[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    try:
+        provider_login = login_once(base_url, provider_name, config["password"], timeout)
+        print(f"[ok] login {provider_name} role={provider_login.get('role')}")
+    except ApiError as exc:
+        if exc.status != 401:
+            raise
+        try:
+            profile = orchestrator_request(
+                base_url,
+                "POST",
+                "/api/v1/providers/register",
+                body=provider_signup_body(provider_name, config, env),
+                timeout=timeout,
+            )
+        except ApiError as register_exc:
+            if register_exc.status == 409:
+                raise AssertionError(
+                    f"provider account {provider_name!r} already exists but "
+                    "does not accept the smoke-test password"
+                ) from register_exc
+            raise
+        assert_true(
+            profile.get("providerName") == provider_name,
+            f"provider signup returned unexpected providerName: {profile!r}",
+        )
+        print(f"[ok] provider signup {provider_name} apiType={config['apiType']}")
+        provider_login = login_once(base_url, provider_name, config["password"], timeout)
+        print(f"[ok] login {provider_name} role={provider_login.get('role')}")
+
+    assert_true(
+        provider_login.get("role") == "provider",
+        f"{provider_name} should login with provider role",
+    )
+    assert_true(
+        provider_login.get("providerId") is not None,
+        f"{provider_name} login did not include providerId",
+    )
+    return provider_login
+
+
 def numeric(value: Any) -> float | None:
     if value is None:
         return None
@@ -512,14 +615,26 @@ def find_point_with(points: list[dict[str, Any]], *fields: str) -> dict[str, Any
     raise AssertionError(f"no point contained all fields: {', '.join(fields)}")
 
 
-def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    all_points = get_points(base_url, None, timeout)
-    assert_true(all_points, "unfiltered search returned no points")
-    print(f"[ok] search all points: {len(all_points)} point(s)")
+def test_search(
+    base_url: str,
+    timeout: float,
+    provider_under_test: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    def scoped_query(extra: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        if provider_under_test is None:
+            return extra
+        query = {"provider": provider_under_test}
+        if extra:
+            query.update(extra)
+        return query
 
-    provider_point = find_point_with(all_points, "provider")
-    provider = provider_point["provider"]
-    provider_points = get_points(base_url, {"provider": provider}, timeout)
+    all_points = get_points(base_url, scoped_query(), timeout)
+    scope_label = f"provider={provider_under_test}" if provider_under_test else "all points"
+    assert_true(all_points, f"search {scope_label} returned no points")
+    print(f"[ok] search {scope_label}: {len(all_points)} point(s)")
+
+    provider = provider_under_test or find_point_with(all_points, "provider")["provider"]
+    provider_points = all_points if provider_under_test else get_points(base_url, {"provider": provider}, timeout)
     assert_filter_results(
         f"provider={provider}",
         provider_points,
@@ -528,7 +643,7 @@ def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], li
 
     status_point = find_point_with(all_points, "status")
     status = status_point["status"]
-    status_points = get_points(base_url, {"status": status}, timeout)
+    status_points = get_points(base_url, scoped_query({"status": status}), timeout)
     assert_filter_results(
         f"status={status}",
         status_points,
@@ -537,7 +652,7 @@ def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], li
 
     cap_point = find_point_with(all_points, "capacity")
     min_cap = int(numeric(cap_point["capacity"]) or 0)
-    cap_points = get_points(base_url, {"minCap": min_cap}, timeout)
+    cap_points = get_points(base_url, scoped_query({"minCap": min_cap}), timeout)
     assert_filter_results(
         f"minCap={min_cap}",
         cap_points,
@@ -552,7 +667,7 @@ def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], li
 
     radius_points = get_points(
         base_url,
-        {"lat": lat, "lon": lon, "radiusKm": 5},
+        scoped_query({"lat": lat, "lon": lon, "radiusKm": 5}),
         timeout,
     )
     assert_filter_results(
@@ -571,12 +686,12 @@ def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], li
 
     bbox_points = get_points(
         base_url,
-        {
+        scoped_query({
             "minLat": lat - 0.05,
             "maxLat": lat + 0.05,
             "minLon": lon - 0.05,
             "maxLon": lon + 0.05,
-        },
+        }),
         timeout,
     )
     assert_filter_results(
@@ -588,7 +703,7 @@ def test_search(base_url: str, timeout: float) -> tuple[list[dict[str, Any]], li
         and lon - 0.05 <= numeric(point.get("longitude")) <= lon + 0.05,
     )
 
-    available_points = get_points(base_url, {"status": "AVAILABLE"}, timeout)
+    available_points = get_points(base_url, scoped_query({"status": "AVAILABLE"}), timeout)
     assert_filter_results(
         "status=AVAILABLE",
         available_points,
@@ -892,6 +1007,7 @@ def main() -> int:
     HTTP_LOG_ENABLED = not args.quiet_http
     HTTP_LOG_MAX_CHARS = args.http_log_max_chars
     base_url = args.orchestrator_url.rstrip("/")
+    setup_env = read_setup_env()
 
     print("Search filters under test:")
     print("  provider, status, minCap, minLat, maxLat, minLon, maxLon, lat, lon, radiusKm")
@@ -924,18 +1040,22 @@ def main() -> int:
         admin_login = login(base_url, "admin", "admin123", args.timeout)
         assert_true(admin_login.get("role") == "operator", "admin should login with operator role")
 
-        for provider_name, provider_password in PROVIDER_LOGINS.items():
-            provider_login = login(base_url, provider_name, provider_password, args.timeout)
-            assert_true(
-                provider_login.get("role") == "provider",
-                f"{provider_name} should login with provider role",
-            )
-            assert_true(
-                provider_login.get("providerId") is not None,
-                f"{provider_name} login did not include providerId",
+        provider_logins = {}
+        for provider_name, provider_config in PROVIDER_SIGNUPS.items():
+            provider_logins[provider_name] = ensure_provider_signup(
+                base_url,
+                provider_name,
+                provider_config,
+                setup_env,
+                args.timeout,
             )
 
-        all_points, available_points = test_search(base_url, args.timeout)
+        first_provider_name = next(iter(provider_logins))
+        first_provider_login = provider_logins[first_provider_name]
+        first_provider_id = first_provider_login["providerId"]
+        first_provider_token = first_provider_login["token"]
+
+        all_points, available_points = test_search(base_url, args.timeout, first_provider_name)
         test_point_details(base_url, all_points[0], args.timeout)
 
         if args.skip_reservation:
@@ -953,11 +1073,6 @@ def main() -> int:
         # ── Analytics & Billing ────────────────────────────────────────
 
         # Pick a provider to test analytics against
-        first_provider_name = list(PROVIDER_LOGINS.keys())[0]
-        first_provider_login = login(base_url, first_provider_name, PROVIDER_LOGINS[first_provider_name], args.timeout)
-        first_provider_id = first_provider_login["providerId"]
-        first_provider_token = first_provider_login["token"]
-
         test_analytics_events(
             base_url,
             first_provider_token,

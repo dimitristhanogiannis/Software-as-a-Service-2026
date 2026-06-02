@@ -68,6 +68,19 @@ def db_connect():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
+def resolve_provider_api_type(provider_name: str, api_type: str | None = None) -> str:
+    resolved = api_type or provider_name
+    if resolved not in PROVIDER_ENDPOINTS:
+        allowed = ", ".join(sorted(PROVIDER_ENDPOINTS))
+        raise ApiError(400, f"Invalid provider API type. Must be one of: {allowed}")
+    return resolved
+
+
+def ensure_provider_config_schema(connection) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE provider_config ADD COLUMN IF NOT EXISTS api_type VARCHAR(50)")
+
+
 def load_provider_configs() -> dict[str, dict[str, Any]]:
     configs = {
         provider: {
@@ -75,6 +88,7 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
             "api_key": SOFTLAB_API_KEY,
             "auth_type": "Bearer",
             "is_active": True,
+            "api_type": provider,
             "list_path": PROVIDER_ENDPOINTS[provider]["list_path"],
         }
         for provider, config in PROVIDERS.items()
@@ -85,10 +99,11 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
         if connection is None:
             return configs
         with connection:
+            ensure_provider_config_schema(connection)
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT provider_name, base_url, api_key, auth_type, is_active
+                    SELECT provider_name, base_url, api_key, auth_type, is_active, api_type
                     FROM provider_config
                     WHERE is_active = TRUE
                     """
@@ -101,16 +116,19 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
     db_configs: dict[str, dict[str, Any]] = {}
     for row in rows:
         provider = row["provider_name"]
-        if provider not in PROVIDER_ENDPOINTS:
+        try:
+            api_type = resolve_provider_api_type(provider, row.get("api_type"))
+        except ApiError:
             continue
         db_configs[provider] = {
             "base_url": row["base_url"].rstrip("/"),
             "api_key": row["api_key"] or SOFTLAB_API_KEY,
             "auth_type": row["auth_type"] or "Bearer",
             "is_active": row["is_active"],
-            "list_path": PROVIDER_ENDPOINTS[provider]["list_path"],
+            "api_type": api_type,
+            "list_path": PROVIDER_ENDPOINTS[api_type]["list_path"],
         }
-    return db_configs or configs
+    return db_configs
 
 
 def get_provider_config(provider: str) -> dict[str, Any]:
@@ -274,8 +292,8 @@ def make_saasplug_id(provider: str, original_id: Any) -> str:
 
 
 def parse_saasplug_id(saasplug_id: str) -> tuple[str, int]:
-    provider, separator, original_id = saasplug_id.partition("-")
-    if not separator or provider not in PROVIDERS:
+    provider, separator, original_id = saasplug_id.rpartition("-")
+    if not separator or provider not in load_provider_configs():
         raise ApiError(400, "Invalid saasPlugId format")
     try:
         return provider, int(original_id)
@@ -348,8 +366,9 @@ def get_geo_pair(value: Any) -> tuple[Any | None, Any | None]:
     return None, None
 
 
-def normalize_point(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
-    if provider == "redPlug":
+def normalize_point(provider: str, raw: dict[str, Any], api_type: str | None = None) -> dict[str, Any]:
+    api_type = resolve_provider_api_type(provider, api_type)
+    if api_type == "redPlug":
         original_id = raw.get("pointid")
         return {
             "saasPlugId": make_saasplug_id(provider, original_id),
@@ -366,7 +385,7 @@ def normalize_point(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
             "reservationEndTime": raw.get("reservationendtime"),
         }
 
-    if provider == "greenPlug":
+    if api_type == "greenPlug":
         original_id = raw.get("id")
         return {
             "saasPlugId": make_saasplug_id(provider, original_id),
@@ -383,7 +402,7 @@ def normalize_point(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
             "reservationEndTime": raw.get("reservedUntil"),
         }
 
-    if provider == "bluePlug":
+    if api_type == "bluePlug":
         original_id = raw.get("chargerId")
         longitude, latitude = get_geo_pair(raw.get("geo"))
         return {
@@ -404,8 +423,9 @@ def normalize_point(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
     raise ApiError(400, f"Unknown provider: {provider}")
 
 
-def normalize_reservation(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
-    if provider == "redPlug":
+def normalize_reservation(provider: str, raw: dict[str, Any], api_type: str | None = None) -> dict[str, Any]:
+    api_type = resolve_provider_api_type(provider, api_type)
+    if api_type == "redPlug":
         original_id = raw.get("pointid")
         return {
             "saasPlugId": make_saasplug_id(provider, original_id),
@@ -417,7 +437,7 @@ def normalize_reservation(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
             "costIncurred": None,
         }
 
-    if provider == "greenPlug":
+    if api_type == "greenPlug":
         original_id = raw.get("id")
         return {
             "saasPlugId": make_saasplug_id(provider, original_id),
@@ -429,7 +449,7 @@ def normalize_reservation(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
             "costIncurred": None,
         }
 
-    if provider == "bluePlug":
+    if api_type == "bluePlug":
         original_id = raw.get("chargerId")
         longitude, latitude = get_geo_pair(raw.get("geo"))
         return {
@@ -486,7 +506,8 @@ def list_points(provider_filter: str | None, status_filter: str | None) -> list[
             )
             print(f"Warning: skipping provider {provider}: list endpoint did not return an array")
             continue
-        normalized_points = [normalize_point(provider, point) for point in raw_points]
+        api_type = active_configs[provider]["api_type"]
+        normalized_points = [normalize_point(provider, point, api_type) for point in raw_points]
         for normalized_point, raw_point in zip(normalized_points, raw_points):
             raw_points_by_id[normalized_point["saasPlugId"]] = raw_point
         points.extend(normalized_points)
@@ -504,13 +525,14 @@ def list_points(provider_filter: str | None, status_filter: str | None) -> list[
 
 def get_point(saasplug_id: str) -> dict[str, Any]:
     provider, original_id = parse_saasplug_id(saasplug_id)
-    if provider == "redPlug":
+    api_type = get_provider_config(provider)["api_type"]
+    if api_type == "redPlug":
         raw = call_provider(provider, "GET", f"/point/{original_id}")
-    elif provider == "greenPlug":
+    elif api_type == "greenPlug":
         raw = call_provider(provider, "GET", f"/chargingPoints/{original_id}")
     else:
         raw = call_provider(provider, "GET", f"/location/{original_id}/status")
-    point = normalize_point(provider, raw)
+    point = normalize_point(provider, raw, api_type)
     return point
 
 
@@ -519,13 +541,14 @@ def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
         raise ApiError(400, "durationMinutes must be greater than zero")
 
     provider, original_id = parse_saasplug_id(saasplug_id)
-    if provider == "redPlug":
+    api_type = get_provider_config(provider)["api_type"]
+    if api_type == "redPlug":
         raw = call_provider(provider, "POST", f"/reserve/{original_id}/{duration_minutes}")
-    elif provider == "greenPlug":
+    elif api_type == "greenPlug":
         raw = call_provider(provider, "POST", f"/chargingPoints/{original_id}/reservations", {"duration": duration_minutes})
     else:
         raw = call_provider(provider, "POST", f"/location/{original_id}/hold", query={"minutes": duration_minutes})
-    response = normalize_reservation(provider, raw)
+    response = normalize_reservation(provider, raw, api_type)
     try:
         refreshed_point = get_point(response["saasPlugId"])
         response["status"] = refreshed_point["status"]
@@ -561,12 +584,16 @@ def check_external_provider_health() -> list[dict[str, Any]]:
     return results
 
 
-def verify_provider_api(provider_name: str, api_base_url: str, api_key: str, auth_type: str) -> dict[str, Any]:
+def verify_provider_api(
+    provider_name: str,
+    api_base_url: str,
+    api_key: str,
+    auth_type: str,
+    api_type: str | None = None,
+) -> dict[str, Any]:
     """Test connectivity to a provider's external API."""
-    if provider_name not in PROVIDER_ENDPOINTS:
-        raise ApiError(400, f"Unknown provider name: {provider_name}")
-
-    list_path = PROVIDER_ENDPOINTS[provider_name]["list_path"]
+    resolved_api_type = resolve_provider_api_type(provider_name, api_type)
+    list_path = PROVIDER_ENDPOINTS[resolved_api_type]["list_path"]
     url = f"{api_base_url.rstrip('/')}{list_path}"
     headers = build_provider_headers(api_key, auth_type)
 
@@ -582,26 +609,36 @@ def verify_provider_api(provider_name: str, api_base_url: str, api_key: str, aut
         return {"verified": False, "pointCount": 0, "error": str(exc)}
 
 
-def register_provider_config(provider_name: str, base_url: str, api_key: str | None, auth_type: str, provider_id: int | None) -> None:
+def register_provider_config(
+    provider_name: str,
+    base_url: str,
+    api_key: str | None,
+    auth_type: str,
+    provider_id: int | None,
+    api_type: str | None = None,
+) -> None:
     """Create a provider_config row in CPI DB."""
+    resolved_api_type = resolve_provider_api_type(provider_name, api_type)
     connection = db_connect()
     if connection is None:
         raise ApiError(503, "CPI database unavailable")
     try:
         with connection:
+            ensure_provider_config_schema(connection)
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    INSERT INTO provider_config(provider_name, base_url, api_key, auth_type, is_active, provider_id)
-                    VALUES (%s, %s, %s, %s, TRUE, %s)
+                    INSERT INTO provider_config(provider_name, base_url, api_key, auth_type, is_active, provider_id, api_type)
+                    VALUES (%s, %s, %s, %s, TRUE, %s, %s)
                     ON CONFLICT (provider_name) DO UPDATE SET
                         base_url = EXCLUDED.base_url,
                         api_key = EXCLUDED.api_key,
                         auth_type = EXCLUDED.auth_type,
                         is_active = TRUE,
-                        provider_id = EXCLUDED.provider_id
+                        provider_id = EXCLUDED.provider_id,
+                        api_type = EXCLUDED.api_type
                     """,
-                    (provider_name, base_url, api_key, auth_type, provider_id),
+                    (provider_name, base_url, api_key, auth_type, provider_id, resolved_api_type),
                 )
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config registration failed: {exc}") from exc
@@ -661,6 +698,7 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
                             "provider": provider,
                             "baseUrl": config["base_url"],
                             "authType": config["auth_type"],
+                            "apiType": config["api_type"],
                             "isActive": config["is_active"],
                         }
                         for provider, config in providers.items()
@@ -698,6 +736,7 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
                     body.get("apiBaseUrl", ""),
                     body.get("apiKey", ""),
                     body.get("authType", "Bearer"),
+                    body.get("apiType"),
                 )
                 self.write_json(200, result)
                 return
@@ -710,6 +749,7 @@ class ChargingPointsHandler(BaseHTTPRequestHandler):
                     body.get("apiKey"),
                     body.get("authType", "Bearer"),
                     body.get("providerId"),
+                    body.get("apiType"),
                 )
                 self.write_json(201, {"status": "registered"})
                 return

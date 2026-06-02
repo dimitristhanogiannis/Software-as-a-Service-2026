@@ -33,11 +33,10 @@ const initialFilters = {
   radiusKm: "",
 };
 
-const providerOptions = ["redPlug", "greenPlug", "bluePlug"];
-const providerIdOptions = [
-  { id: 1, name: "redPlug" },
-  { id: 2, name: "greenPlug" },
-  { id: 3, name: "bluePlug" },
+const providerApiTypeOptions = [
+  { value: "redPlug", label: "Profile A: Points + reserve" },
+  { value: "greenPlug", label: "Profile B: ChargingPoints + reservations" },
+  { value: "bluePlug", label: "Profile C: Locations + hold" },
 ];
 const statusOptions = ["AVAILABLE", "RESERVED", "UNKNOWN"];
 const DEFAULT_HOLD_MINUTES = 60;
@@ -49,14 +48,48 @@ const palette = {
   UNKNOWN: "#64748b",
 };
 
-const providerPalette = {
-  redPlug: "#ef4444",
-  greenPlug: "#22c55e",
-  bluePlug: "#3b82f6",
+const generatedProviderColors = ["#0ea5e9", "#f59e0b", "#14b8a6", "#a855f7", "#e11d48", "#84cc16", "#6366f1", "#f97316"];
+
+const initialSignupForm = {
+  accountType: "ev_user",
+  username: "",
+  providerName: "",
+  email: "",
+  password: "",
+  confirmPassword: "",
+  vatNumber: "",
+  brandColor: "#0ea5e9",
+  apiBaseUrl: "",
+  apiKey: "",
+  authType: "Bearer",
+  apiType: "redPlug",
 };
 
-function providerColor(provider) {
-  return providerPalette[provider] || "#cbd5e1";
+function isHexColor(value) {
+  return /^#[0-9a-fA-F]{6}$/.test(String(value || ""));
+}
+
+function generatedProviderColor(provider) {
+  const name = String(provider || "");
+  if (!name) return "#cbd5e1";
+  let hash = 0;
+  for (let index = 0; index < name.length; index += 1) {
+    hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
+  }
+  return generatedProviderColors[hash % generatedProviderColors.length];
+}
+
+function providerColor(provider, providerColors = {}) {
+  const chosenColor = providerColors[provider];
+  return isHexColor(chosenColor) ? chosenColor : generatedProviderColor(provider);
+}
+
+function providerNamesFromPoints(points, fallbackNames = []) {
+  const providers = new Set(fallbackNames.filter(Boolean));
+  points.forEach((point) => {
+    if (point.provider) providers.add(point.provider);
+  });
+  return Array.from(providers).sort((left, right) => left.localeCompare(right));
 }
 
 function buildQuery(filters) {
@@ -174,11 +207,12 @@ function App() {
   const [session, setSession] = useState(null);
   const [authMode, setAuthMode] = useState("login");
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
-  const [signupForm, setSignupForm] = useState({ username: "", email: "", password: "", confirmPassword: "" });
+  const [signupForm, setSignupForm] = useState(initialSignupForm);
   const [filters, setFilters] = useState(initialFilters);
   const [userLocation, setUserLocation] = useState(null);
   const [locating, setLocating] = useState(false);
   const [points, setPoints] = useState([]);
+  const [providers, setProviders] = useState([]);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [reservations, setReservations] = useState([]);
   const [activeHolds, setActiveHolds] = useState([]);
@@ -188,7 +222,7 @@ function App() {
   const [invoices, setInvoices] = useState([]);
   const [invoiceFilters, setInvoiceFilters] = useState({ paid: "", sort: "newest" });
   const [invoiceForm, setInvoiceForm] = useState({
-    providerId: "1",
+    providerId: "",
     periodStartDate: dateInputMonthStart(),
     periodEndDate: dateInputToday(),
   });
@@ -202,6 +236,27 @@ function App() {
     if (!session?.token) return {};
     return { Authorization: `Bearer ${session.token}` };
   }, [session]);
+  const activeProviderNames = useMemo(
+    () => providers.map((provider) => provider.providerName).filter(Boolean),
+    [providers],
+  );
+  const providerColors = useMemo(
+    () =>
+      Object.fromEntries(
+        providers
+          .filter((provider) => provider.providerName && isHexColor(provider.brandColor))
+          .map((provider) => [provider.providerName, provider.brandColor]),
+      ),
+    [providers],
+  );
+  const providerFilterOptions = useMemo(
+    () => providerNamesFromPoints(points, filters.provider ? [...activeProviderNames, filters.provider] : activeProviderNames),
+    [points, activeProviderNames, filters.provider],
+  );
+  const providerLegendOptions = useMemo(
+    () => providerNamesFromPoints(points),
+    [points],
+  );
 
   async function request(path, options = {}) {
     const { auth, headers, ...fetchOptions } = options;
@@ -218,6 +273,18 @@ function App() {
     const body = text ? JSON.parse(text) : null;
     if (!response.ok) throw new Error(normalizeError(body));
     return body;
+  }
+
+  async function loadProviders() {
+    try {
+      const data = await request("/api/v1/providers");
+      const rows = Array.isArray(data) ? data : [];
+      setProviders(rows);
+      return rows;
+    } catch (err) {
+      setError(err.message);
+      return [];
+    }
   }
 
   async function login(event) {
@@ -240,6 +307,8 @@ function App() {
     event.preventDefault();
     setError("");
     setMessage("");
+    const isProviderSignup = signupForm.accountType === "provider";
+    const signupUsername = isProviderSignup ? signupForm.providerName.trim() : signupForm.username.trim();
     if (signupForm.password !== signupForm.confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -248,26 +317,57 @@ function App() {
       setError("Password must be at least 6 characters.");
       return;
     }
+    if (!signupUsername) {
+      setError(isProviderSignup ? "Provider name is required." : "Username is required.");
+      return;
+    }
+    if (isProviderSignup && !isHexColor(signupForm.brandColor)) {
+      setError("Choose a valid provider color.");
+      return;
+    }
+    if (isProviderSignup && !signupForm.apiBaseUrl.trim()) {
+      setError("API base URL is required.");
+      return;
+    }
+    if (isProviderSignup && !signupForm.apiKey.trim()) {
+      setError("API key is required.");
+      return;
+    }
     try {
-      await request("/api/v1/auth/register", {
+      await request(isProviderSignup ? "/api/v1/providers/register" : "/api/v1/auth/register", {
         method: "POST",
-        body: JSON.stringify({
-          username: signupForm.username,
-          email: signupForm.email,
-          password: signupForm.password,
-        }),
+        body: JSON.stringify(
+          isProviderSignup
+            ? {
+                providerName: signupUsername,
+                email: signupForm.email.trim(),
+                password: signupForm.password,
+                vatNumber: signupForm.vatNumber.trim() || null,
+                brandColor: signupForm.brandColor,
+                apiBaseUrl: signupForm.apiBaseUrl.trim(),
+                apiKey: signupForm.apiKey.trim(),
+                authType: signupForm.authType,
+                apiType: signupForm.apiType,
+              }
+            : {
+                username: signupUsername,
+                email: signupForm.email.trim(),
+                password: signupForm.password,
+              },
+        ),
       });
       // Auto-login after successful registration
       const data = await request("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({
-          username: signupForm.username,
+          username: signupUsername,
           password: signupForm.password,
         }),
       });
       setSession(data);
-      setMessage(`Account created! Signed in as ${data.username}`);
-      setSignupForm({ username: "", email: "", password: "", confirmPassword: "" });
+      setMessage(`${isProviderSignup ? "Provider account" : "Account"} created! Signed in as ${data.username}`);
+      setSignupForm(initialSignupForm);
+      if (isProviderSignup) await loadProviders();
     } catch (err) {
       setError(err.message);
     }
@@ -498,6 +598,10 @@ function App() {
     setMessage("");
     try {
       const providerId = session.role === "provider" ? session.providerId : Number(invoiceForm.providerId);
+      if (!providerId) {
+        setError("Choose a provider before generating an invoice.");
+        return;
+      }
       const invoice = await request("/api/v1/invoices/generate", {
         method: "POST",
         auth: true,
@@ -509,25 +613,6 @@ function App() {
       });
       setMessage(`Invoice ${invoice.analyticsId} generated`);
       await loadAnalytics();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function markInvoicePaid(invoiceId) {
-    if (!session || !canViewAnalytics) return;
-    setLoading(true);
-    setError("");
-    setMessage("");
-    try {
-      const invoice = await request(`/api/v1/payments/invoices/${invoiceId}`, {
-        method: "POST",
-        auth: true,
-      });
-      setMessage(`Invoice ${invoice.analyticsId} marked paid`);
-      await loadInvoices();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -551,6 +636,7 @@ function App() {
 
   useEffect(() => {
     localStorage.removeItem("saasplug.session");
+    loadProviders();
     loadPoints();
   }, []);
 
@@ -575,6 +661,21 @@ function App() {
     }, 30000);
     return () => window.clearInterval(intervalId);
   }, [session?.token, session?.role, selectedPoint?.saasPlugId, filters, userLocation]);
+
+  useEffect(() => {
+    if (!session) return;
+    if (session.role === "provider") {
+      setInvoiceForm((current) => ({ ...current, providerId: String(session.providerId) }));
+      return;
+    }
+    if (session.role === "operator") {
+      setInvoiceForm((current) => {
+        if (!providers.length) return { ...current, providerId: "" };
+        const providerExists = providers.some((provider) => String(provider.providerId) === String(current.providerId));
+        return providerExists ? current : { ...current, providerId: String(providers[0].providerId) };
+      });
+    }
+  }, [session?.role, session?.providerId, providers]);
 
   const canViewAnalytics = session?.role === "operator" || session?.role === "provider";
 
@@ -669,15 +770,35 @@ function App() {
                 <UserPlus size={26} />
                 <div>
                   <h2>Create account</h2>
-                  <p>Sign up as an EV user to find &amp; reserve charging points.</p>
+                  <p>
+                    {signupForm.accountType === "provider"
+                      ? "Register a charging provider account."
+                      : "Sign up as an EV user to find & reserve charging points."}
+                  </p>
                 </div>
               </div>
               <label>
-                Username
+                Account type
+                <select
+                  value={signupForm.accountType}
+                  onChange={(event) => setSignupForm({ ...signupForm, accountType: event.target.value })}
+                >
+                  <option value="ev_user">EV user</option>
+                  <option value="provider">Provider</option>
+                </select>
+              </label>
+              <label>
+                {signupForm.accountType === "provider" ? "Provider name" : "Username"}
                 <input
-                  value={signupForm.username}
-                  onChange={(event) => setSignupForm({ ...signupForm, username: event.target.value })}
-                  autoComplete="username"
+                  value={signupForm.accountType === "provider" ? signupForm.providerName : signupForm.username}
+                  onChange={(event) =>
+                    setSignupForm(
+                      signupForm.accountType === "provider"
+                        ? { ...signupForm, providerName: event.target.value }
+                        : { ...signupForm, username: event.target.value },
+                    )
+                  }
+                  autoComplete={signupForm.accountType === "provider" ? "organization" : "username"}
                   required
                 />
               </label>
@@ -691,6 +812,66 @@ function App() {
                   required
                 />
               </label>
+              {signupForm.accountType === "provider" ? (
+                <>
+                  <label>
+                    Provider API structure
+                    <select
+                      value={signupForm.apiType}
+                      onChange={(event) => setSignupForm({ ...signupForm, apiType: event.target.value })}
+                    >
+                      {providerApiTypeOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Map color
+                    <input
+                      type="color"
+                      value={signupForm.brandColor}
+                      onChange={(event) => setSignupForm({ ...signupForm, brandColor: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    API base URL
+                    <input
+                      type="url"
+                      value={signupForm.apiBaseUrl}
+                      onChange={(event) => setSignupForm({ ...signupForm, apiBaseUrl: event.target.value })}
+                      required
+                    />
+                  </label>
+                  <label>
+                    API key
+                    <input
+                      type="password"
+                      value={signupForm.apiKey}
+                      onChange={(event) => setSignupForm({ ...signupForm, apiKey: event.target.value })}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Auth type
+                    <select
+                      value={signupForm.authType}
+                      onChange={(event) => setSignupForm({ ...signupForm, authType: event.target.value })}
+                    >
+                      <option value="Bearer">Bearer</option>
+                      <option value="ApiKey">API key</option>
+                    </select>
+                  </label>
+                  <label>
+                    Tax/VAT ID
+                    <input
+                      value={signupForm.vatNumber}
+                      onChange={(event) => setSignupForm({ ...signupForm, vatNumber: event.target.value })}
+                    />
+                  </label>
+                </>
+              ) : null}
               <label>
                 Password
                 <input
@@ -712,7 +893,7 @@ function App() {
                 />
               </label>
               <button type="submit">
-                <UserPlus size={16} /> Create account
+                <UserPlus size={16} /> {signupForm.accountType === "provider" ? "Create provider" : "Create account"}
               </button>
               <p className="auth-toggle">
                 Already have an account?{" "}
@@ -740,6 +921,7 @@ function App() {
                 <Filters
                   filters={filters}
                   setFilters={setFilters}
+                  providerChoices={providerFilterOptions}
                   locating={locating}
                   userLocation={userLocation}
                   onApply={(nextFilters) => loadPoints(nextFilters, session.role === "ev_user")}
@@ -749,6 +931,8 @@ function App() {
                 <PointMap
                   points={points}
                   selectedPoint={selectedPoint}
+                  providerChoices={providerLegendOptions}
+                  providerColors={providerColors}
                   userLocation={userLocation}
                   radiusKm={filters.radiusKm}
                   onSelect={loadPointDetails}
@@ -785,6 +969,7 @@ function App() {
             <AnalyticsPage
               analytics={analytics}
               session={session}
+              providers={providers}
               invoices={invoices}
               invoiceFilters={invoiceFilters}
               setInvoiceFilters={setInvoiceFilters}
@@ -794,15 +979,28 @@ function App() {
               onRefresh={loadAnalytics}
               onFilterInvoices={loadInvoices}
               onGenerateInvoice={generateInvoice}
-              onMarkPaid={markInvoicePaid}
             />
           )}
         </>
       )}
 
       <div className="toast-stack">
-        {message ? <div className="toast ok">{message}</div> : null}
-        {error ? <div className="toast bad">{error}</div> : null}
+        {message ? (
+          <div className="toast ok">
+            <span>{message}</span>
+            <button type="button" className="toast-close" aria-label="Dismiss message" onClick={() => setMessage("")}>
+              <XCircle size={16} />
+            </button>
+          </div>
+        ) : null}
+        {error ? (
+          <div className="toast bad">
+            <span>{error}</span>
+            <button type="button" className="toast-close" aria-label="Dismiss error" onClick={() => setError("")}>
+              <XCircle size={16} />
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -823,7 +1021,7 @@ function SessionPanel({ session }) {
   );
 }
 
-function Filters({ filters, setFilters, locating, userLocation, onApply, onClear, onUseLocation }) {
+function Filters({ filters, setFilters, providerChoices, locating, userLocation, onApply, onClear, onUseLocation }) {
   function update(key, value) {
     setFilters((current) => ({ ...current, [key]: value }));
   }
@@ -843,7 +1041,7 @@ function Filters({ filters, setFilters, locating, userLocation, onApply, onClear
         Provider
         <select value={filters.provider} onChange={(event) => update("provider", event.target.value)}>
           <option value="">All</option>
-          {providerOptions.map((provider) => (
+          {providerChoices.map((provider) => (
             <option key={provider} value={provider}>
               {provider}
             </option>
@@ -886,7 +1084,7 @@ function Filters({ filters, setFilters, locating, userLocation, onApply, onClear
   );
 }
 
-function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
+function PointMap({ points, selectedPoint, providerChoices, providerColors, userLocation, radiusKm, onSelect }) {
   const mapRef = useRef(null);
   const layerRef = useRef(null);
   const userLayerRef = useRef(null);
@@ -917,7 +1115,7 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
     points.forEach((point) => {
       if (point.latitude == null || point.longitude == null) return;
       const statColor = statusColor(point.status);
-      const provColor = providerColor(point.provider);
+      const provColor = providerColor(point.provider, providerColors);
       const marker = L.marker([point.latitude, point.longitude], {
         icon: L.divIcon({
           className: "point-marker",
@@ -989,9 +1187,9 @@ function PointMap({ points, selectedPoint, userLocation, radiusKm, onSelect }) {
         <div className="legend-separator" />
         <div className="legend-section">
           <span className="legend-label">Provider</span>
-          {providerOptions.map((provider) => (
+          {providerChoices.map((provider) => (
             <span key={provider}>
-              <i style={{ background: providerColor(provider) }} /> {provider}
+              <i style={{ background: providerColor(provider, providerColors) }} /> {provider}
             </span>
           ))}
         </div>
@@ -1416,11 +1614,13 @@ function ActiveHoldsPanel({ holds, loading, onUpdate }) {
   );
 }
 
-function invoiceProviderOptionsFor(session) {
+function invoiceProviderOptionsFor(session, providers) {
   if (session.role === "provider") {
     return [{ id: session.providerId, name: session.username }];
   }
-  return providerIdOptions;
+  return providers
+    .filter((provider) => provider.providerId && provider.providerName)
+    .map((provider) => ({ id: provider.providerId, name: provider.providerName }));
 }
 
 function invoiceActivityCount(invoice) {
@@ -1493,6 +1693,7 @@ function exportInvoicePdf(invoice) {
 function AnalyticsPage({
   analytics,
   session,
+  providers,
   invoices,
   invoiceFilters,
   setInvoiceFilters,
@@ -1502,9 +1703,8 @@ function AnalyticsPage({
   onRefresh,
   onFilterInvoices,
   onGenerateInvoice,
-  onMarkPaid,
 }) {
-  const providerChoices = invoiceProviderOptionsFor(session);
+  const providerChoices = invoiceProviderOptionsFor(session, providers);
 
   function updateInvoiceFilter(key, value) {
     const next = { ...invoiceFilters, [key]: value };
@@ -1551,13 +1751,17 @@ function AnalyticsPage({
             <select
               value={invoiceForm.providerId}
               onChange={(event) => setInvoiceForm({ ...invoiceForm, providerId: event.target.value })}
-              disabled={session.role === "provider"}
+              disabled={session.role === "provider" || !providerChoices.length}
             >
-              {providerChoices.map((provider) => (
-                <option key={provider.id} value={provider.id}>
-                  {provider.name}
-                </option>
-              ))}
+              {providerChoices.length ? (
+                providerChoices.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.name}
+                  </option>
+                ))
+              ) : (
+                <option value="">No providers</option>
+              )}
             </select>
           </label>
           <label>
@@ -1576,7 +1780,7 @@ function AnalyticsPage({
               onChange={(event) => setInvoiceForm({ ...invoiceForm, periodEndDate: event.target.value })}
             />
           </label>
-          <button type="submit" disabled={loading}>
+          <button type="submit" disabled={loading || !providerChoices.length}>
             Generate invoice
           </button>
         </form>
@@ -1630,11 +1834,6 @@ function AnalyticsPage({
                 <button type="button" className="ghost" onClick={() => exportInvoicePdf(invoice)}>
                   <Download size={15} /> Export PDF
                 </button>
-                {session.role === "provider" && !invoice.isPaid ? (
-                  <button type="button" disabled={loading} onClick={() => onMarkPaid(invoice.analyticsId)}>
-                    Mark paid
-                  </button>
-                ) : null}
               </div>
             </article>
           ))

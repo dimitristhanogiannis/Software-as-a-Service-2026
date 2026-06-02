@@ -66,8 +66,3 @@ ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FA
 
 ALTER TABLE provider_invoice
     DROP CONSTRAINT IF EXISTS provider_invoice_provider_id_period_start_date_period_end_date_key;
-
--- Seed: replica of providers
-INSERT INTO provider(provider_id, provider_name) VALUES
-    (1, 'redPlug'), (2, 'greenPlug'), (3, 'bluePlug')
-ON CONFLICT DO NOTHING;

@@ -23,8 +23,3 @@ CREATE TABLE IF NOT EXISTS reservation (
 CREATE INDEX IF NOT EXISTS idx_res_user   ON reservation(user_id);
 CREATE INDEX IF NOT EXISTS idx_res_point  ON reservation(provider_id, pointid);
 CREATE INDEX IF NOT EXISTS idx_res_status ON reservation(status);
-
--- Seed: replica of providers
-INSERT INTO provider(provider_id, provider_name) VALUES
-    (1, 'redPlug'), (2, 'greenPlug'), (3, 'bluePlug')
-ON CONFLICT DO NOTHING;

@@ -18,8 +18,11 @@ and sends the points plus search filters here.
 ```http
 GET /api/v1/health
 GET /api/v1/providers
+POST /api/v1/providers/register
 POST /api/v1/points/search
 ```
 
 The orchestrator is expected to call CPI, then send the returned
 `UnifiedPoint` list here with `POST /api/v1/points/search`.
+Provider names are accepted dynamically from the supplied points and from the
+orchestrator's provider registration call.

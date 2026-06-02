@@ -7,6 +7,9 @@ Reservation, or Analytics directly.
 ## What It Covers
 
 - Login for EV users, providers, and operators through `POST /api/v1/auth/login`.
+- Sign-up for EV users and providers. Provider sign-up asks for provider name,
+  map color, API base URL, API key, auth type, and one of the three supported
+  provider API structures.
 - Role-aware session state using the orchestrator token response. Sessions are
   kept in React state only, so reopening the app starts from the sign-in page.
 - Charging-point map and list loaded from `GET /api/v1/points`.
@@ -17,7 +20,7 @@ Reservation, or Analytics directly.
   - `radiusKm` using the browser's current location as hidden `lat` and `lon`
 - Point details through `GET /api/v1/points/{saasPlugId}`.
 - EV-user reservations through authenticated `POST /api/v1/reservations`, using
-  a fixed 30-minute hold window.
+  the hold duration selected in the UI.
 - EV-user active holds panel on the main page, with actions to mark holds
   `cancelled` or `completed` through the orchestrator.
 - Separate Reservations page through authenticated `GET /api/v1/reservations`.
@@ -69,16 +72,16 @@ npm run dev
 
 Και άνοιξε `http://localhost:5173`.
 
-### Seeded accounts
+### Development accounts
 
 | Role | Username | Password |
 |------|----------|----------|
 | EV user | `evuser1` | `evuser123` |
 | EV user | `evuser2` | `evuser456` |
-| Provider | `redPlug` | `redPlug123` |
-| Provider | `greenPlug` | `greenPlug123` |
-| Provider | `bluePlug` | `bluePlug123` |
 | Operator/admin | `admin` | `admin123` |
+
+Provider accounts are created through the sign-up form, not seeded in the
+databases.
 
 ## Docker (standalone)
 

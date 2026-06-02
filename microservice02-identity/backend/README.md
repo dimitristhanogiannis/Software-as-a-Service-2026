@@ -7,6 +7,7 @@
 ## Responsibilities
 
 - login και token issuing
+- EV user και provider registration
 - role mapping για `EV_USER`, `PROVIDER_ADMIN`, `OPERATOR`
 - authorization policies για provider-scoped και operator-scoped endpoints
 - password reset και audit hooks
@@ -26,9 +27,10 @@ Identity database volume is created.
 | EV user | `evuser1` | `evuser123` | Example driver account |
 | EV user | `evuser2` | `evuser456` | Example driver account |
 | Operator/admin | `admin` | `admin123` | Platform administrator |
-| Provider | `redPlug` | `redPlug123` | Active provider account |
-| Provider | `greenPlug` | `greenPlug123` | Active provider account |
-| Provider | `bluePlug` | `bluePlug123` | Active provider account |
+
+Provider accounts are intentionally not seeded. Register providers through the
+frontend or `POST /api/v1/providers/register`; choose one of the three
+supported provider API structures and a `brandColor` map color in the request.
 
 If login fails with `401 Invalid credentials` for these development accounts,
 or registration fails with an error like `column "password_hash" of relation

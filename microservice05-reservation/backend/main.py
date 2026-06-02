@@ -39,13 +39,17 @@ RESET_RESERVATIONS_ON_STARTUP = os.getenv("RESET_RESERVATIONS_ON_STARTUP", "fals
 }
 EXPIRY_SWEEP_SECONDS = int(os.getenv("RESERVATION_EXPIRY_SWEEP_SECONDS", "30"))
 
-ALLOWED_PROVIDERS = {"redPlug", "greenPlug", "bluePlug"}
 ALLOWED_STATUSES = {"reserved", "failed", "completed", "cancelled"}
-PROVIDER_IDS = {"redPlug": 1, "greenPlug": 2, "bluePlug": 3}
+
+
+class ProviderRegisterRequest(BaseModel):
+    providerId: int
+    providerName: str
 
 
 class ReservationCreateRequest(BaseModel):
     saasPlugId: str = Field(..., examples=["greenPlug-45"])
+    providerId: Optional[int] = Field(None, gt=0)
     userId: int = Field(..., gt=0)
     status: str = Field(..., examples=["reserved"])
     reservationEndTime: datetime
@@ -81,8 +85,8 @@ app = FastAPI(
 
 
 def parse_saasplug_id(saasplug_id: str) -> tuple[str, str]:
-    provider, separator, point_id = saasplug_id.partition("-")
-    if not separator or provider not in ALLOWED_PROVIDERS or not point_id:
+    provider, separator, point_id = saasplug_id.rpartition("-")
+    if not separator or not provider or not point_id:
         raise HTTPException(400, "Invalid saasPlugId format")
     return provider, point_id
 
@@ -102,6 +106,32 @@ def db_connect():
     except psycopg.Error as exc:
         print(f"[reservation] DB connect failed: {exc}")
         return None
+
+
+def get_provider_id(connection, provider_name: str) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT provider_id FROM provider WHERE provider_name = %s",
+            (provider_name,),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise HTTPException(400, f"Provider is not registered: {provider_name}")
+    return row["provider_id"]
+
+
+def upsert_provider(connection, provider_id: int, provider_name: str) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO provider(provider_id, provider_name)
+            VALUES (%s, %s)
+            ON CONFLICT (provider_id) DO UPDATE
+            SET provider_name = EXCLUDED.provider_name
+            """,
+            (provider_id, provider_name),
+        )
+    return provider_id
 
 
 def complete_expired_reservations() -> int:
@@ -215,6 +245,25 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.post("/api/v1/providers/register", status_code=201)
+def register_provider(request: ProviderRegisterRequest) -> dict[str, Any]:
+    connection = db_connect()
+    if connection is None:
+        raise HTTPException(503, "Reservation database unavailable")
+    try:
+        with connection:
+            upsert_provider(connection, request.providerId, request.providerName)
+    except psycopg.Error as exc:
+        raise HTTPException(500, f"Provider registration failed: {exc}") from exc
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
+
+    return {"status": "registered", "providerId": request.providerId, "providerName": request.providerName}
+
+
 @app.post("/api/v1/reservations", response_model=ReservationRecord)
 def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
     complete_expired_reservations()
@@ -230,6 +279,11 @@ def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
 
     try:
         with connection:
+            provider_id = (
+                upsert_provider(connection, request.providerId, provider)
+                if request.providerId is not None
+                else get_provider_id(connection, provider)
+            )
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
@@ -241,7 +295,7 @@ def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
                     RETURNING *
                     """,
                     (
-                        PROVIDER_IDS[provider],
+                        provider_id,
                         point_id,
                         request.userId,
                         status,
@@ -251,6 +305,8 @@ def create_reservation(request: ReservationCreateRequest) -> ReservationRecord:
                 )
                 row = cursor.fetchone()
                 row["provider_name"] = provider
+    except HTTPException:
+        raise
     except psycopg.Error as exc:
         raise HTTPException(500, f"Reservation persist failed: {exc}") from exc
     finally:
@@ -363,8 +419,6 @@ def list_reservations(
     status: Optional[str] = Query(None),
 ) -> list[ReservationRecord]:
     complete_expired_reservations()
-    if provider is not None and provider not in ALLOWED_PROVIDERS:
-        raise HTTPException(400, f"Unknown provider: {provider}")
     normalized_status = normalize_status(status) if status is not None else None
 
     connection = db_connect()

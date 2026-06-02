@@ -30,17 +30,18 @@ uvicorn main:app --host 0.0.0.0 --port 8080
 
 ```http
 GET /api/v1/health
+POST /api/v1/providers/register
 POST /api/v1/reservations
 GET /api/v1/reservations/{reservationId}
 PATCH /api/v1/reservations/{reservationId}
-GET /api/v1/reservations?userId=1&provider=redPlug&status=reserved
+GET /api/v1/reservations?userId=1&provider={providerName}&status=reserved
 ```
 
 Reservation request:
 
 ```json
 {
-  "saasPlugId": "greenPlug-45",
+  "saasPlugId": "{providerName}-45",
   "userId": 1,
   "status": "reserved",
   "reservationEndTime": "2026-05-07T12:30:00Z",

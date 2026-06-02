@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS provider (
     provider_name           VARCHAR(255) NOT NULL UNIQUE,
     vat_number              VARCHAR(50),
     contact_email           VARCHAR(255),
+    brand_color             VARCHAR(7) DEFAULT '#64748b',
     subscription_status     subscription_status NOT NULL DEFAULT 'pending',
     subscription_started_at TIMESTAMP,
     subscription_ended_at   TIMESTAMP,
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS provider (
 );
 
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255);
+ALTER TABLE provider ADD COLUMN IF NOT EXISTS brand_color VARCHAR(7) DEFAULT '#64748b';
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS vat_number VARCHAR(50);
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS subscription_status subscription_status NOT NULL DEFAULT 'pending';
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS subscription_started_at TIMESTAMP;
@@ -74,7 +76,6 @@ ON CONFLICT (username) DO UPDATE SET
     password_hash = EXCLUDED.password_hash,
     email = EXCLUDED.email,
     role = EXCLUDED.role;
-
 INSERT INTO operator(user_id)
 SELECT user_id FROM "user" WHERE username='admin'
 ON CONFLICT DO NOTHING;
@@ -88,31 +89,3 @@ ON CONFLICT (username) DO UPDATE SET
     password_hash = EXCLUDED.password_hash,
     email = EXCLUDED.email,
     role = EXCLUDED.role;
-
--- Seed data: 3 known providers (pre-activated for development)
--- Development passwords: redPlug123, greenPlug123, bluePlug123
-INSERT INTO "user"(username, password_hash, email, role) VALUES
-    ('redPlug',   '$2b$12$dyx1DtC1mpVcBcqPpZMKQOxCErwXeNWR0y5eyF1FMGyNU0efYsXkC', 'ops@redplug.gr',   'provider'),
-    ('greenPlug', '$2b$12$BPKPZhIcpyytpES.qzc51OhvKzYymp93CKRUadj6NiUMjJ9vrtKqC', 'ops@greenplug.gr', 'provider'),
-    ('bluePlug',  '$2b$12$RkPom3nICOb8BMSp2JSOL.wc8HmE6bw2G2qYAw8rkU47MkN/51gg2', 'ops@blueplug.gr',  'provider')
-ON CONFLICT (username) DO UPDATE SET
-    password_hash = EXCLUDED.password_hash,
-    email = EXCLUDED.email,
-    role = EXCLUDED.role;
-
-INSERT INTO provider(user_id, provider_name, contact_email, subscription_status,
-                     subscription_started_at, api_base_url, auth_type)
-SELECT u.user_id, u.username, u.email, 'active', CURRENT_TIMESTAMP,
-       CASE u.username
-           WHEN 'redPlug'   THEN 'https://davinci.softlab.ntua.gr/saas26/redPlug/api'
-           WHEN 'greenPlug' THEN 'https://davinci.softlab.ntua.gr/saas26/greenPlug/api'
-           WHEN 'bluePlug'  THEN 'https://davinci.softlab.ntua.gr/saas26/bluePlug/api'
-       END,
-       'Bearer'
-FROM "user" u WHERE u.username IN ('redPlug','greenPlug','bluePlug')
-ON CONFLICT (provider_name) DO UPDATE SET
-    contact_email = EXCLUDED.contact_email,
-    subscription_status = EXCLUDED.subscription_status,
-    subscription_started_at = COALESCE(provider.subscription_started_at, EXCLUDED.subscription_started_at),
-    api_base_url = EXCLUDED.api_base_url,
-    auth_type = EXCLUDED.auth_type;

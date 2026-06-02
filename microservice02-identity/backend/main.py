@@ -39,7 +39,7 @@ JWT_SECRET = os.getenv("JWT_SECRET", "saasplug-dev-secret-change-in-production")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_HOURS = int(os.getenv("JWT_EXPIRY_HOURS", "24"))
 
-ALLOWED_PROVIDER_NAMES = {"redPlug", "greenPlug", "bluePlug"}
+ALLOWED_PROVIDER_API_TYPES = {"redPlug", "greenPlug", "bluePlug"}
 
 
 # ── Pydantic Models ──────────────────────────────────────────
@@ -60,9 +60,11 @@ class ProviderRegisterRequest(BaseModel):
     email: str
     password: str
     vatNumber: Optional[str] = None
+    brandColor: Optional[str] = None
     apiBaseUrl: str
     apiKey: str
     authType: str = "Bearer"
+    apiType: Optional[str] = None
 
 
 class UserProfile(BaseModel):
@@ -79,6 +81,7 @@ class ProviderProfile(BaseModel):
     providerName: str
     contactEmail: Optional[str] = None
     vatNumber: Optional[str] = None
+    brandColor: str = "#64748b"
     subscriptionStatus: str
     subscriptionStartedAt: Optional[str] = None
     subscriptionEndedAt: Optional[str] = None
@@ -119,6 +122,11 @@ def db_connect():
     except psycopg.Error as exc:
         print(f"[identity] DB connect failed: {exc}")
         return None
+
+
+def ensure_provider_schema(connection) -> None:
+    with connection.cursor() as cur:
+        cur.execute("ALTER TABLE provider ADD COLUMN IF NOT EXISTS brand_color VARCHAR(7) DEFAULT '#64748b'")
 
 
 def iso_from_db(value: Any) -> Optional[str]:
@@ -184,6 +192,7 @@ def row_to_provider_profile(row: dict[str, Any]) -> ProviderProfile:
         providerName=row["provider_name"],
         contactEmail=row.get("contact_email"),
         vatNumber=row.get("vat_number"),
+        brandColor=row.get("brand_color") or "#64748b",
         subscriptionStatus=row["subscription_status"],
         subscriptionStartedAt=iso_from_db(row.get("subscription_started_at")),
         subscriptionEndedAt=iso_from_db(row.get("subscription_ended_at")),
@@ -196,6 +205,21 @@ def get_provider_id_for_user(connection, user_id: int) -> Optional[int]:
         cur.execute("SELECT provider_id FROM provider WHERE user_id = %s", (user_id,))
         row = cur.fetchone()
         return row["provider_id"] if row else None
+
+
+def resolve_provider_api_type(provider_name: str, api_type: Optional[str]) -> str:
+    resolved = api_type or provider_name
+    if resolved not in ALLOWED_PROVIDER_API_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_PROVIDER_API_TYPES))
+        raise HTTPException(400, f"Invalid provider API type. Must be one of: {allowed}")
+    return resolved
+
+
+def normalize_brand_color(value: Optional[str]) -> str:
+    color = (value or "#64748b").strip()
+    if len(color) == 7 and color.startswith("#") and all(char in "0123456789abcdefABCDEF" for char in color[1:]):
+        return color.lower()
+    raise HTTPException(400, "brandColor must be a hex color like #1f6feb")
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -319,8 +343,8 @@ def get_user(userId: int) -> UserProfile:
 
 @app.post("/api/v1/providers/register", response_model=ProviderProfile, status_code=201)
 def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
-    if req.providerName not in ALLOWED_PROVIDER_NAMES:
-        raise HTTPException(400, f"Invalid provider name. Must be one of: {', '.join(sorted(ALLOWED_PROVIDER_NAMES))}")
+    resolve_provider_api_type(req.providerName, req.apiType)
+    brand_color = normalize_brand_color(req.brandColor)
 
     connection = db_connect()
     if connection is None:
@@ -329,6 +353,7 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
     pw_hash = hash_password(req.password)
     try:
         with connection:
+            ensure_provider_schema(connection)
             with connection.cursor() as cur:
                 # Create user account with provider role
                 cur.execute(
@@ -345,10 +370,10 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
                 cur.execute(
                     """
                     INSERT INTO provider(
-                        user_id, provider_name, contact_email, vat_number,
+                        user_id, provider_name, contact_email, vat_number, brand_color,
                         subscription_status, api_base_url, api_key_encrypted, auth_type
                     )
-                    VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s, %s)
                     RETURNING *
                     """,
                     (
@@ -356,6 +381,7 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
                         req.providerName,
                         req.email,
                         req.vatNumber,
+                        brand_color,
                         req.apiBaseUrl,
                         req.apiKey,  # In production, encrypt this
                         req.authType,
@@ -380,6 +406,7 @@ def list_providers(status: Optional[str] = Query(None)) -> list[ProviderProfile]
 
     try:
         with connection:
+            ensure_provider_schema(connection)
             with connection.cursor() as cur:
                 if status:
                     cur.execute(
@@ -405,6 +432,7 @@ def get_provider(providerId: int) -> ProviderProfile:
 
     try:
         with connection:
+            ensure_provider_schema(connection)
             with connection.cursor() as cur:
                 cur.execute("SELECT * FROM provider WHERE provider_id = %s", (providerId,))
                 row = cur.fetchone()
@@ -431,6 +459,7 @@ def _update_subscription_status(provider_id: int, new_status: str) -> ProviderPr
 
     try:
         with connection:
+            ensure_provider_schema(connection)
             with connection.cursor() as cur:
                 if timestamp_col:
                     cur.execute(

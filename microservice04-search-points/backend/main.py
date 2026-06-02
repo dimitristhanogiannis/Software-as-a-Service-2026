@@ -18,9 +18,13 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-ALLOWED_PROVIDERS = {"redPlug", "greenPlug", "bluePlug"}
 ALLOWED_STATUSES = {"AVAILABLE", "RESERVED", "UNKNOWN"}
-PROVIDER_IDS = {"redPlug": 1, "greenPlug": 2, "bluePlug": 3}
+REGISTERED_PROVIDERS: dict[int, str] = {}
+
+
+class ProviderRegisterRequest(BaseModel):
+    providerId: int
+    providerName: str
 
 
 class UnifiedPoint(BaseModel):
@@ -67,8 +71,8 @@ def normalize_status_input(value: str) -> str:
 
 
 def parse_saasplug_id(saasplug_id: str) -> tuple[str, str]:
-    provider, separator, point_id = saasplug_id.partition("-")
-    if not separator or provider not in ALLOWED_PROVIDERS or not point_id:
+    provider, separator, point_id = saasplug_id.rpartition("-")
+    if not separator or not provider or not point_id:
         raise HTTPException(400, "Invalid saasPlugId format")
     return provider, point_id
 
@@ -87,9 +91,6 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def validate_search_request(request: PointSearchRequest) -> Optional[str]:
-    if request.provider is not None and request.provider not in ALLOWED_PROVIDERS:
-        raise HTTPException(400, f"Unknown provider: {request.provider}")
-
     normalized_status: Optional[str] = None
     if request.status is not None:
         normalized_status = normalize_status_input(request.status)
@@ -184,8 +185,14 @@ def health() -> dict[str, str]:
 def list_providers() -> list[dict[str, int | str]]:
     return [
         {"providerId": provider_id, "name": name}
-        for name, provider_id in PROVIDER_IDS.items()
+        for provider_id, name in REGISTERED_PROVIDERS.items()
     ]
+
+
+@app.post("/api/v1/providers/register", status_code=201)
+def register_provider(request: ProviderRegisterRequest) -> dict[str, int | str]:
+    REGISTERED_PROVIDERS[request.providerId] = request.providerName
+    return {"status": "registered", "providerId": request.providerId, "providerName": request.providerName}
 
 
 @app.post("/api/v1/points/search", response_model=list[UnifiedPoint])

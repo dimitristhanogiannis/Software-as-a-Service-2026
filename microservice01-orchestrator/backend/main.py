@@ -53,6 +53,8 @@ CORS_ALLOW_ORIGIN_REGEX = os.getenv(
     ),
 ).strip() or None
 
+ALLOWED_PROVIDER_API_TYPES = {"redPlug", "greenPlug", "bluePlug"}
+
 
 # ── Pydantic Models ──────────────────────────────────────────
 
@@ -72,9 +74,11 @@ class ProviderRegisterRequest(BaseModel):
     email: str
     password: str
     vatNumber: Optional[str] = None
+    brandColor: Optional[str] = None
     apiBaseUrl: str
     apiKey: str
     authType: str = "Bearer"
+    apiType: Optional[str] = None
 
 
 class ReservationRequest(BaseModel):
@@ -177,6 +181,14 @@ def call_analytics(method: str, path: str, body: Any = None, **kw: Any) -> Any:
     return call_service(ANALYTICS_URL, method, path, body, **kw)
 
 
+def resolve_provider_api_type(provider_name: str, api_type: Optional[str]) -> str:
+    resolved = api_type or provider_name
+    if resolved not in ALLOWED_PROVIDER_API_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_PROVIDER_API_TYPES))
+        raise HTTPException(400, f"Invalid provider API type. Must be one of: {allowed}")
+    return resolved
+
+
 # ── Auth helpers ──────────────────────────────────────────────
 
 def get_auth_token(authorization: str | None) -> str:
@@ -269,24 +281,64 @@ def start_analytics_event_worker() -> None:
 
 # ── Provider ID lookup ────────────────────────────────────────
 
-PROVIDER_NAME_TO_ID = {"redPlug": 1, "greenPlug": 2, "bluePlug": 3}
-PROVIDER_ID_TO_NAME = {provider_id: name for name, provider_id in PROVIDER_NAME_TO_ID.items()}
+PROVIDER_NAME_TO_ID: dict[str, int] = {}
+PROVIDER_ID_TO_NAME: dict[int, str] = {}
 
 
-def provider_id_from_saasplug_id(saasplug_id: str) -> int | None:
-    provider_name = saasplug_id.partition("-")[0]
+def remember_provider(provider: dict[str, Any]) -> None:
+    provider_id = provider.get("providerId")
+    provider_name = provider.get("providerName")
+    if isinstance(provider_id, int) and isinstance(provider_name, str):
+        PROVIDER_NAME_TO_ID[provider_name] = provider_id
+        PROVIDER_ID_TO_NAME[provider_id] = provider_name
+
+
+def refresh_provider_lookup() -> None:
+    providers = call_identity("GET", "/api/v1/providers", query={"status": "active"})
+    for provider in providers if isinstance(providers, list) else []:
+        remember_provider(provider)
+
+
+def provider_id_from_provider_name(provider_name: str) -> int | None:
+    provider_id = PROVIDER_NAME_TO_ID.get(provider_name)
+    if provider_id is not None:
+        return provider_id
+    try:
+        refresh_provider_lookup()
+    except Exception as exc:
+        print(f"[orchestrator] Provider lookup refresh skipped: {exc}")
     return PROVIDER_NAME_TO_ID.get(provider_name)
 
 
-def point_id_from_saasplug_id(saasplug_id: str) -> int | None:
+def provider_name_from_provider_id(provider_id: int) -> str | None:
+    provider_name = PROVIDER_ID_TO_NAME.get(provider_id)
+    if provider_name is not None:
+        return provider_name
     try:
-        return int(str(saasplug_id).partition("-")[2] or 0)
+        provider = call_identity("GET", f"/api/v1/providers/{provider_id}")
+        remember_provider(provider)
+    except Exception as exc:
+        print(f"[orchestrator] Provider {provider_id} lookup skipped: {exc}")
+    return PROVIDER_ID_TO_NAME.get(provider_id)
+
+
+def provider_id_from_saasplug_id(saasplug_id: str) -> int | None:
+    provider_name = str(saasplug_id).rpartition("-")[0]
+    return provider_id_from_provider_name(provider_name)
+
+
+def point_id_from_saasplug_id(saasplug_id: str) -> int | None:
+    _, separator, point_id = str(saasplug_id).rpartition("-")
+    if not separator:
+        return None
+    try:
+        return int(point_id)
     except ValueError:
         return None
 
 
 def sync_completed_reservations_for_invoice(provider_id: int, start_text: str, end_text: str) -> None:
-    provider_name = PROVIDER_ID_TO_NAME.get(provider_id)
+    provider_name = provider_name_from_provider_id(provider_id)
     if not provider_name:
         return
     try:
@@ -510,7 +562,7 @@ def status_overview(authorization: str = Header(...)) -> dict[str, Any]:
         external_api_error = exc.detail
 
     services_ok = all(service["status"] == "ok" for service in services)
-    external_ok = bool(external_apis) and all(api.get("status") == "ok" for api in external_apis)
+    external_ok = external_api_error is None and all(api.get("status") == "ok" for api in external_apis)
     return {
         "overallStatus": "ok" if services_ok and external_ok and point_status_error is None else "degraded",
         "services": services,
@@ -543,25 +595,29 @@ def get_current_user(authorization: str = Header(...)) -> Any:
 
 @app.post("/api/v1/providers/register", status_code=201)
 def register_provider(req: ProviderRegisterRequest) -> Any:
-    # Step 1: Register in Identity (creates user + provider record, status=pending)
-    provider_profile = call_identity("POST", "/api/v1/providers/register", req.model_dump())
-    provider_id = provider_profile["providerId"]
-    provider_name = provider_profile["providerName"]
+    api_type = resolve_provider_api_type(req.providerName, req.apiType)
+    request_body = req.model_dump()
+    request_body["apiType"] = api_type
 
-    # Step 2: Verify API connectivity via CPI
+    # Step 1: Verify API connectivity via CPI before creating the Identity account.
     verify_result = call_cpi("POST", "/api/v1/providers/verify", {
-        "providerName": provider_name,
+        "providerName": req.providerName,
         "apiBaseUrl": req.apiBaseUrl,
         "apiKey": req.apiKey,
         "authType": req.authType,
+        "apiType": api_type,
     })
 
     if not verify_result.get("verified"):
-        # Rollback: could delete the identity record, but for now return error
         raise HTTPException(400, {
             "error": "Provider API verification failed",
             "details": verify_result.get("error"),
         })
+
+    # Step 2: Register in Identity (creates user + provider record, status=pending)
+    provider_profile = call_identity("POST", "/api/v1/providers/register", request_body)
+    provider_id = provider_profile["providerId"]
+    provider_name = provider_profile["providerName"]
 
     # Step 3: Activate subscription in Identity
     call_identity("PATCH", f"/api/v1/providers/{provider_id}/activate")
@@ -572,6 +628,7 @@ def register_provider(req: ProviderRegisterRequest) -> Any:
         "baseUrl": req.apiBaseUrl,
         "apiKey": req.apiKey,
         "authType": req.authType,
+        "apiType": api_type,
         "providerId": provider_id,
     })
 
@@ -584,7 +641,9 @@ def register_provider(req: ProviderRegisterRequest) -> Any:
             print(f"[orchestrator] Downstream provider register warning: {exc}")
 
     # Return the updated profile
-    return call_identity("GET", f"/api/v1/providers/{provider_id}")
+    updated_profile = call_identity("GET", f"/api/v1/providers/{provider_id}")
+    remember_provider(updated_profile)
+    return updated_profile
 
 
 @app.get("/api/v1/providers")
@@ -616,6 +675,7 @@ def activate_provider(providerId: int, authorization: str = Header(...)) -> Any:
     except Exception as exc:
         print(f"[orchestrator] CPI activate warning: {exc}")
 
+    remember_provider(result)
     return result
 
 
@@ -699,7 +759,7 @@ def search_points(
         seen_provider_ids: set[int] = set()
         for point in (result if isinstance(result, list) else []):
             pname = point.get("provider")
-            pid = PROVIDER_NAME_TO_ID.get(pname)
+            pid = provider_id_from_provider_name(pname) if isinstance(pname, str) else None
             if pid and pid not in seen_provider_ids:
                 seen_provider_ids.add(pid)
                 emit_analytics_event(pid, "SEARCH", user_id=ev_claims.get("userId"))
@@ -723,7 +783,7 @@ def get_point(
         emit_analytics_event(
             pid,
             "CLICK",
-            point_id=int(saasPlugId.partition("-")[2] or 0),
+            point_id=point_id_from_saasplug_id(saasPlugId),
             user_id=ev_claims.get("userId"),
         )
 
@@ -745,13 +805,18 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
 
     # Step 2: Persist reservation in Reservation service
     reservation_status = "reserved" if cpi_result.get("status") == "RESERVED" else "failed"
-    reservation = call_reservation("POST", "/api/v1/reservations", {
+    reservation_body = {
         "saasPlugId": req.saasPlugId,
         "userId": user_id,
         "status": reservation_status,
         "reservationEndTime": cpi_result.get("reservationEndTime", ""),
         "billingFee": 0.0,
-    })
+    }
+    provider_id = provider_id_from_saasplug_id(req.saasPlugId)
+    if provider_id is not None:
+        reservation_body["providerId"] = provider_id
+
+    reservation = call_reservation("POST", "/api/v1/reservations", reservation_body)
 
     return reservation
 
