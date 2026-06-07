@@ -1450,7 +1450,6 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
                 {session.role !== "provider" ? <th>Provider</th> : null}
                 {session.role !== "ev_user" ? <th>EV User</th> : null}
                 {session.role !== "ev_user" ? <th>Email</th> : null}
-                <th>Status</th>
                 <th>Start</th>
                 <th>End</th>
               </tr>
@@ -1463,9 +1462,6 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
                   {session.role !== "provider" ? <td>{reservation.provider}</td> : null}
                   {session.role !== "ev_user" ? <td>{reservation.evUsername || reservation.userId}</td> : null}
                   {session.role !== "ev_user" ? <td>{reservation.evEmail || "--"}</td> : null}
-                  <td>
-                    <span className="pill">{reservation.status}</span>
-                  </td>
                   <td>{formatDateTime(reservation.reservationStartTime)}</td>
                   <td>{formatDateTime(reservation.reservationEndTime)}</td>
                 </tr>

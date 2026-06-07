@@ -127,6 +127,20 @@ def db_connect():
 def ensure_provider_schema(connection) -> None:
     with connection.cursor() as cur:
         cur.execute("ALTER TABLE provider ADD COLUMN IF NOT EXISTS brand_color VARCHAR(7) DEFAULT '#64748b'")
+        cur.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_vat_number_unique
+            ON provider (LOWER(BTRIM(vat_number)))
+            WHERE NULLIF(BTRIM(vat_number), '') IS NOT NULL
+            """
+        )
+        cur.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_api_base_url_unique
+            ON provider (RTRIM(BTRIM(api_base_url), '/'))
+            WHERE NULLIF(BTRIM(api_base_url), '') IS NOT NULL
+            """
+        )
 
 
 def iso_from_db(value: Any) -> Optional[str]:
@@ -220,6 +234,24 @@ def normalize_brand_color(value: Optional[str]) -> str:
     if len(color) == 7 and color.startswith("#") and all(char in "0123456789abcdefABCDEF" for char in color[1:]):
         return color.lower()
     raise HTTPException(400, "brandColor must be a hex color like #1f6feb")
+
+
+def normalize_vat_number(value: Optional[str]) -> Optional[str]:
+    normalized = value.strip() if value else ""
+    return normalized or None
+
+
+def normalize_api_base_url(value: str) -> str:
+    return value.strip().rstrip("/")
+
+
+def provider_unique_violation_message(exc: Any) -> str:
+    constraint_name = getattr(getattr(exc, "diag", None), "constraint_name", None)
+    if constraint_name == "idx_provider_vat_number_unique":
+        return "Tax/VAT ID already registered"
+    if constraint_name == "idx_provider_api_base_url_unique":
+        return "API base URL already registered"
+    return "Provider name or email already registered"
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -345,6 +377,8 @@ def get_user(userId: int) -> UserProfile:
 def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
     resolve_provider_api_type(req.providerName, req.apiType)
     brand_color = normalize_brand_color(req.brandColor)
+    vat_number = normalize_vat_number(req.vatNumber)
+    api_base_url = normalize_api_base_url(req.apiBaseUrl)
 
     connection = db_connect()
     if connection is None:
@@ -380,16 +414,16 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
                         user_row["user_id"],
                         req.providerName,
                         req.email,
-                        req.vatNumber,
+                        vat_number,
                         brand_color,
-                        req.apiBaseUrl,
+                        api_base_url,
                         req.apiKey,  # In production, encrypt this
                         req.authType,
                     ),
                 )
                 provider_row = cur.fetchone()
-    except psycopg.errors.UniqueViolation:
-        raise HTTPException(409, "Provider name or email already registered")
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409, provider_unique_violation_message(exc))
     except psycopg.Error as exc:
         raise HTTPException(500, f"Provider registration failed: {exc}") from exc
     finally:

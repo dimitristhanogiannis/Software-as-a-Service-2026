@@ -61,6 +61,12 @@ ALTER TABLE provider ADD COLUMN IF NOT EXISTS api_key_encrypted TEXT;
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS auth_type VARCHAR(50) DEFAULT 'Bearer';
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_provider_name_unique ON provider(provider_name);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_vat_number_unique
+    ON provider (LOWER(BTRIM(vat_number)))
+    WHERE NULLIF(BTRIM(vat_number), '') IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_api_base_url_unique
+    ON provider (RTRIM(BTRIM(api_base_url), '/'))
+    WHERE NULLIF(BTRIM(api_base_url), '') IS NOT NULL;
 
 -- Operator specialization (saasPlug admin)
 CREATE TABLE IF NOT EXISTS operator (
