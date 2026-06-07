@@ -9,9 +9,8 @@ then stores the final reservation outcome here.
 
 ## Responsibilities
 
-- persist reservation status, timing and billing fee
-- expose reservation status for the EV user flow
-- allow the orchestrator to update reservation status
+- persist the provider-confirmed reservation outcome, timing and billing fee
+- expose reservation history for the EV user flow
 - avoid direct service-to-service calls outside the orchestrator
 
 ## Owns
@@ -33,7 +32,6 @@ GET /api/v1/health
 POST /api/v1/providers/register
 POST /api/v1/reservations
 GET /api/v1/reservations/{reservationId}
-PATCH /api/v1/reservations/{reservationId}
 GET /api/v1/reservations?userId=1&provider={providerName}&status=reserved
 ```
 
@@ -45,6 +43,7 @@ Reservation request:
   "userId": 1,
   "status": "reserved",
   "reservationEndTime": "2026-05-07T12:30:00Z",
+  "durationMinutes": 30,
   "billingFee": 0.0
 }
 ```
@@ -53,3 +52,6 @@ The service depends on:
 
 - `DATABASE_URL`
 - `RESERVATION_FEE_EUR` defaults to `0.00` if `billingFee` is omitted
+
+Reservation rows are not cancelled, completed, expired, or reset locally.
+Point status and reservation expiry remain owned by the external provider API.

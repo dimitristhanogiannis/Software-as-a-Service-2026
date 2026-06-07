@@ -9,7 +9,6 @@ import {
   BarChart3,
   BatteryCharging,
   CalendarDays,
-  CheckCircle2,
   Download,
   Filter,
   LocateFixed,
@@ -105,14 +104,56 @@ function formatNumber(value, suffix = "") {
   return Number.isFinite(parsed) ? `${parsed.toFixed(2)}${suffix}` : "--";
 }
 
+function parseApiDateTime(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const text = String(value).trim();
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
+  const parsed = new Date(hasTimezone ? text : `${text}Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function activeReservationEndTime(reservation) {
+  const startTime = parseApiDateTime(reservation.reservationStartTime);
+  const durationMinutes = Number(reservation.durationMinutes);
+  if (startTime && Number.isFinite(durationMinutes) && durationMinutes > 0) {
+    return new Date(startTime.getTime() + durationMinutes * 60_000);
+  }
+  return parseApiDateTime(reservation.reservationEndTime);
+}
+
 function formatDateTime(value) {
   if (!value) return "--";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value);
+  const parsed = parseApiDateTime(value);
+  if (!parsed) return String(value);
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(parsed);
+}
+
+function activeReservationsAt(reservations, nowMs) {
+  return reservations
+    .filter((reservation) => {
+      if (String(reservation.status || "").toLowerCase() !== "reserved") return false;
+      const endTime = activeReservationEndTime(reservation);
+      return endTime && endTime.getTime() > nowMs;
+    })
+    .sort(
+      (left, right) =>
+        activeReservationEndTime(left).getTime() -
+        activeReservationEndTime(right).getTime(),
+    );
+}
+
+function formatCountdown(endTime, nowMs) {
+  const remainingSeconds = Math.max(0, Math.ceil((endTime.getTime() - nowMs) / 1000));
+  const hours = Math.floor(remainingSeconds / 3600);
+  const minutes = Math.floor((remainingSeconds % 3600) / 60);
+  const seconds = remainingSeconds % 60;
+  const minuteText = String(minutes).padStart(2, "0");
+  const secondText = String(seconds).padStart(2, "0");
+  return hours ? `${hours}:${minuteText}:${secondText}` : `${minuteText}:${secondText}`;
 }
 
 function formatDay(value) {
@@ -215,7 +256,7 @@ function App() {
   const [providers, setProviders] = useState([]);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [reservations, setReservations] = useState([]);
-  const [activeHolds, setActiveHolds] = useState([]);
+  const [reservedReservations, setReservedReservations] = useState([]);
   const [reservationStatus, setReservationStatus] = useState("");
   const [reservationDuration, setReservationDuration] = useState(String(DEFAULT_HOLD_MINUTES));
   const [analytics, setAnalytics] = useState(null);
@@ -257,7 +298,6 @@ function App() {
     () => providerNamesFromPoints(points),
     [points],
   );
-
   async function request(path, options = {}) {
     const { auth, headers, ...fetchOptions } = options;
     const response = await fetch(apiUrl(baseUrl, path), {
@@ -377,7 +417,7 @@ function App() {
     setSession(null);
     setSelectedPoint(null);
     setReservations([]);
-    setActiveHolds([]);
+    setReservedReservations([]);
     setAnalytics(null);
     setInvoices([]);
     setAppStatus(null);
@@ -499,7 +539,7 @@ function App() {
       setMessage(`Reservation ${reservation.reservationId} is ${reservation.status}`);
       await refreshPointAfterReservationChange(selectedPoint.saasPlugId);
       await loadReservations();
-      await loadActiveHolds();
+      await loadReservedReservations();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -524,7 +564,7 @@ function App() {
     }
   }
 
-  async function loadActiveHolds() {
+  async function loadReservedReservations() {
     if (!session || session.role !== "ev_user") return;
     setError("");
     try {
@@ -535,30 +575,9 @@ function App() {
       const data = await request(`/api/v1/reservations?${params.toString()}`, {
         auth: true,
       });
-      setActiveHolds(Array.isArray(data) ? data : []);
+      setReservedReservations(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message);
-    }
-  }
-
-  async function updateReservationStatus(reservationId, status) {
-    setLoading(true);
-    setError("");
-    setMessage("");
-    try {
-      const result = await request(`/api/v1/reservations/${reservationId}`, {
-        method: "PATCH",
-        auth: true,
-        body: JSON.stringify({ status }),
-      });
-      setMessage(`Reservation ${result.reservationId} marked ${result.status}`);
-      await loadActiveHolds();
-      await loadReservations();
-      if (selectedPoint) await refreshPointAfterReservationChange(selectedPoint.saasPlugId);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -646,7 +665,7 @@ function App() {
         setInvoiceForm((current) => ({ ...current, providerId: String(session.providerId) }));
       }
       loadReservations();
-      if (session.role === "ev_user") loadActiveHolds();
+      if (session.role === "ev_user") loadReservedReservations();
       if (session.role === "operator") loadAppStatus();
     }
   }, [session?.token]);
@@ -655,7 +674,7 @@ function App() {
     if (!session) return undefined;
     const intervalId = window.setInterval(() => {
       loadReservations();
-      if (session.role === "ev_user") loadActiveHolds();
+      if (session.role === "ev_user") loadReservedReservations();
       if (selectedPoint) loadPointDetails(selectedPoint.saasPlugId, false);
       loadPoints();
     }, 30000);
@@ -953,7 +972,7 @@ function App() {
                   <AppStatusPanel status={appStatus} loading={statusLoading} onRefresh={loadAppStatus} />
                 ) : null}
                 {session.role === "ev_user" ? (
-                  <ActiveHoldsPanel holds={activeHolds} loading={loading} onUpdate={updateReservationStatus} />
+                  <ActiveReservationsPanel reservations={reservedReservations} />
                 ) : null}
               </aside>
             </main>
@@ -1084,7 +1103,15 @@ function Filters({ filters, setFilters, providerChoices, locating, userLocation,
   );
 }
 
-function PointMap({ points, selectedPoint, providerChoices, providerColors, userLocation, radiusKm, onSelect }) {
+function PointMap({
+  points,
+  selectedPoint,
+  providerChoices,
+  providerColors,
+  userLocation,
+  radiusKm,
+  onSelect,
+}) {
   const mapRef = useRef(null);
   const layerRef = useRef(null);
   const userLayerRef = useRef(null);
@@ -1246,7 +1273,10 @@ function PointDetails({
         <Fact label="Capacity" value={point.capacity ? `${point.capacity} kW` : "--"} />
         <Fact label="Connector" value={point.connectorType || "--"} />
         <Fact label="Address" value={point.address || "--"} />
-        <Fact label="Reserved until" value={point.reservationEndTime || "Not reserved"} />
+        <Fact
+          label="Reserved until"
+          value={point.reservationEndTime ? formatDateTime(point.reservationEndTime) : "Not reserved"}
+        />
       </div>
       <div className="reserve-row">
         <label className="hold-duration">
@@ -1269,6 +1299,48 @@ function PointDetails({
         <p className="reserve-note">{reservationDurationError}</p>
       ) : null}
       {blockedReason ? <p className="reserve-note">{blockedReason}</p> : null}
+    </section>
+  );
+}
+
+function ActiveReservationsPanel({ reservations }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const activeReservations = useMemo(
+    () => activeReservationsAt(reservations, nowMs),
+    [reservations, nowMs],
+  );
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  return (
+    <section className="panel active-reservations-panel">
+      <div className="panel-row">
+        <div className="card-title">
+          <CalendarDays size={20} />
+          <h3>Active Reservations</h3>
+        </div>
+        <span className="pill">{activeReservations.length}</span>
+      </div>
+      {activeReservations.length ? (
+        <div className="active-reservation-list">
+          {activeReservations.map((reservation) => (
+            <div className="active-reservation-row" key={reservation.reservationId}>
+              <strong>{reservation.saasPlugId}</strong>
+              <span className="active-reservation-timer">
+                {formatCountdown(activeReservationEndTime(reservation), nowMs)} remaining
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">No active reservations.</p>
+      )}
+      <p className="active-reservation-note">
+        Cancellation is unavailable. Reservations disappear here when their countdown ends and remain in history.
+      </p>
     </section>
   );
 }
@@ -1299,13 +1371,13 @@ function reservationScopeLabel(session) {
 }
 
 function dayKey(value) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Unknown";
+  const parsed = parseApiDateTime(value);
+  if (!parsed) return "Unknown";
   return parsed.toISOString().slice(0, 10);
 }
 
 function aggregateReservations(reservations) {
-  const statusCounts = { reserved: 0, failed: 0, completed: 0, cancelled: 0 };
+  const statusCounts = { reserved: 0, failed: 0 };
   const providerCounts = new Map();
   const userIds = new Set();
   const dayCounts = new Map();
@@ -1358,8 +1430,6 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
               <option value="">All</option>
               <option value="reserved">Reserved</option>
               <option value="failed">Failed</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
             </select>
           </label>
           <button onClick={() => onRefresh(status)}>
@@ -1428,7 +1498,7 @@ function ReservationDashboard({ stats, session }) {
       <div className="metric-card">
         <span>Reserved</span>
         <strong>{stats.statusCounts.reserved || 0}</strong>
-        <small>Current active holds</small>
+        <small>Provider-confirmed reservations</small>
       </div>
       <div className="metric-card">
         <span>{session.role === "ev_user" ? "Account" : "Users"}</span>
@@ -1569,51 +1639,6 @@ function AppStatusPanel({ status, loading, onRefresh }) {
   );
 }
 
-function ActiveHoldsPanel({ holds, loading, onUpdate }) {
-  return (
-    <section className="panel active-holds-panel">
-      <div className="panel-row">
-        <div className="card-title">
-          <CalendarDays size={20} />
-          <h3>Active Holds</h3>
-        </div>
-        <span className="pill">{holds.length}</span>
-      </div>
-      {holds.length ? (
-        <div className="hold-list">
-          {holds.map((hold) => (
-            <div className="hold-row" key={hold.reservationId}>
-              <div>
-                <strong>{hold.saasPlugId}</strong>
-                <span>Until {formatDateTime(hold.reservationEndTime)}</span>
-              </div>
-              <div className="hold-actions">
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={loading}
-                  onClick={() => onUpdate(hold.reservationId, "cancelled")}
-                >
-                  <XCircle size={15} /> Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => onUpdate(hold.reservationId, "completed")}
-                >
-                  <CheckCircle2 size={15} /> Complete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="muted">No active holds.</p>
-      )}
-    </section>
-  );
-}
-
 function invoiceProviderOptionsFor(session, providers) {
   if (session.role === "provider") {
     return [{ id: session.providerId, name: session.username }];
@@ -1675,7 +1700,7 @@ function exportInvoicePdf(invoice) {
             <tr><th>Line item</th><th>Count</th><th>Unit fee</th><th>Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Completed reservations</td><td>${escapeHtml(invoice.reservationsCount)}</td><td>${formatCurrency(invoice.reservationUnitFee)}</td><td>${formatCurrency(invoice.reservationsAmount)}</td></tr>
+            <tr><td>Reservations</td><td>${escapeHtml(invoice.reservationsCount)}</td><td>${formatCurrency(invoice.reservationUnitFee)}</td><td>${formatCurrency(invoice.reservationsAmount)}</td></tr>
           </tbody>
           <tfoot>
             <tr><td colspan="3">Subtotal</td><td>${formatCurrency(invoice.subtotalAmount)}</td></tr>
@@ -1717,7 +1742,7 @@ function AnalyticsPage({
       <section className="page-head">
         <div>
           <h2>{session.role === "operator" ? "Global Analytics & Billing" : "Provider Analytics & Billing"}</h2>
-          <p>Invoices consume billable completed reservations for their selected period.</p>
+          <p>Invoices consume billable reservations for their selected period.</p>
         </div>
         <button onClick={onRefresh}>
           <RefreshCw size={16} /> Refresh
@@ -1731,13 +1756,13 @@ function AnalyticsPage({
               <MetricCard label="Open events" value={analytics.totalEvents} helper="Tracked analytics" />
               <MetricCard label="Searches" value={analytics.eventsByType?.SEARCH || 0} helper="Analytics only" />
               <MetricCard label="Clicks" value={analytics.eventsByType?.CLICK || 0} helper="Analytics only" />
-              <MetricCard label="Reservations" value={analytics.eventsByType?.RESERVATION || 0} helper="Completed, uninvoiced" />
+              <MetricCard label="Reservations" value={analytics.eventsByType?.RESERVATION || 0} helper="Uninvoiced" />
             </>
           ) : (
             <>
               <MetricCard label="Searches" value={analytics.totalSearches} helper="Analytics only" />
               <MetricCard label="Clicks" value={analytics.totalClicks} helper="Analytics only" />
-              <MetricCard label="Reservations" value={analytics.totalReservations} helper="Completed, uninvoiced" />
+              <MetricCard label="Reservations" value={analytics.totalReservations} helper="Uninvoiced" />
               <MetricCard label="Provider" value={analytics.providerName} helper={`ID ${analytics.providerId}`} />
             </>
           )}
@@ -1822,7 +1847,7 @@ function AnalyticsPage({
                 <span className={`pill ${invoice.isPaid ? "paid" : ""}`}>{invoice.isPaid ? "Paid" : "Unpaid"}</span>
               </div>
               <div className="invoice-breakdown">
-                <InvoiceLine label="Completed reservations" count={invoice.reservationsCount} unit={invoice.reservationUnitFee} amount={invoice.reservationsAmount} />
+                <InvoiceLine label="Reservations" count={invoice.reservationsCount} unit={invoice.reservationUnitFee} amount={invoice.reservationsAmount} />
               </div>
               <div className="invoice-totals">
                 <span>Reservations {invoiceActivityCount(invoice)}</span>

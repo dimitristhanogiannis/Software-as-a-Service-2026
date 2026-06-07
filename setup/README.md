@@ -9,18 +9,11 @@ The **Orchestrator**, **Identity**, **Charging Points Interface**,
 Dockerfiles and run as real Python services. Search Points is stateless and
 has no database container.
 
-In the local Compose setup, `reservation-backend` clears its own reservation
-table on startup by default through `RESET_RESERVATIONS_ON_STARTUP=true`.
-This keeps old development reservations from appearing as active local holds
-after restarting the app. It does not cancel provider-side holds that were
-already sent to the external APIs; those expire according to the provider
-reservation end time because the provider contracts do not expose a cancel
-endpoint.
-
-While the service is running, active local holds are swept every 30 seconds by
-default. Any reservation whose `reservationendtime` has passed is marked
-`completed`, so points stop appearing as active holds after the 30-minute
-reservation window.
+Reservation history is persisted only after a provider reservation attempt.
+The reservation backend does not cancel, complete, expire, or reset rows
+locally because the provider contracts do not expose matching lifecycle
+operations. Charging-point status and reservation expiry remain owned by the
+external provider APIs.
 
 ## Layout
 

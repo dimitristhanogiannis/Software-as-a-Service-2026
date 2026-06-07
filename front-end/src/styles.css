@@ -846,51 +846,40 @@ p {
   font-size: 13px;
 }
 
-.active-holds-panel {
-  display: grid;
-  gap: 12px;
-}
-
-.hold-list {
+.active-reservations-panel,
+.active-reservation-list,
+.active-reservation-row {
   display: grid;
   gap: 10px;
 }
 
-.hold-row {
-  display: grid;
-  gap: 10px;
+.active-reservation-row {
+  gap: 3px;
   padding: 10px;
   background: var(--surface-soft);
   border: 1px solid #e8edf4;
   border-radius: 8px;
 }
 
-.hold-row > div:first-child {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.hold-row strong,
-.hold-row span {
+.active-reservation-row strong,
+.active-reservation-row span {
   overflow-wrap: anywhere;
 }
 
-.hold-row span {
+.active-reservation-row span,
+.active-reservation-note {
   color: var(--muted);
   font-size: 12px;
 }
 
-.hold-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.active-reservation-row .active-reservation-timer {
+  color: #1d4ed8;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
 }
 
-.hold-actions button {
-  min-height: 34px;
-  padding: 7px 9px;
-  font-size: 13px;
+.active-reservation-note {
+  margin: 0;
 }
 
 .list {

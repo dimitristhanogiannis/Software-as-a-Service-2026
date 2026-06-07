@@ -21,8 +21,8 @@ Reservation, or Analytics directly.
 - Point details through `GET /api/v1/points/{saasPlugId}`.
 - EV-user reservations through authenticated `POST /api/v1/reservations`, using
   the hold duration selected in the UI.
-- EV-user active holds panel on the main page, with actions to mark holds
-  `cancelled` or `completed` through the orchestrator.
+- EV-user active reservations are shown read-only with a countdown based on the
+  requested duration. Expired entries remain on the Reservations page.
 - Separate Reservations page through authenticated `GET /api/v1/reservations`.
   EV users see their own reservations, providers see reservations for their
   provider, and operators/admins see all reservations.

@@ -13,7 +13,6 @@ import json
 import os
 import queue
 import threading
-from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -84,10 +83,6 @@ class ProviderRegisterRequest(BaseModel):
 class ReservationRequest(BaseModel):
     saasPlugId: str
     durationMinutes: int = Field(default=30, ge=1)
-
-
-class ReservationStatusUpdateRequest(BaseModel):
-    status: str
 
 
 class InvoiceGenerateRequest(BaseModel):
@@ -310,18 +305,6 @@ def provider_id_from_provider_name(provider_name: str) -> int | None:
     return PROVIDER_NAME_TO_ID.get(provider_name)
 
 
-def provider_name_from_provider_id(provider_id: int) -> str | None:
-    provider_name = PROVIDER_ID_TO_NAME.get(provider_id)
-    if provider_name is not None:
-        return provider_name
-    try:
-        provider = call_identity("GET", f"/api/v1/providers/{provider_id}")
-        remember_provider(provider)
-    except Exception as exc:
-        print(f"[orchestrator] Provider {provider_id} lookup skipped: {exc}")
-    return PROVIDER_ID_TO_NAME.get(provider_id)
-
-
 def provider_id_from_saasplug_id(saasplug_id: str) -> int | None:
     provider_name = str(saasplug_id).rpartition("-")[0]
     return provider_id_from_provider_name(provider_name)
@@ -335,39 +318,6 @@ def point_id_from_saasplug_id(saasplug_id: str) -> int | None:
         return int(point_id)
     except ValueError:
         return None
-
-
-def sync_completed_reservations_for_invoice(provider_id: int, start_text: str, end_text: str) -> None:
-    provider_name = provider_name_from_provider_id(provider_id)
-    if not provider_name:
-        return
-    try:
-        start = datetime.fromisoformat(start_text).date()
-        end = datetime.fromisoformat(end_text).date()
-    except ValueError:
-        return
-    try:
-        reservations = call_reservation("GET", "/api/v1/reservations", query={
-            "provider": provider_name,
-            "status": "completed",
-        })
-    except Exception as exc:
-        print(f"[orchestrator] Completed reservation sync skipped: {exc}")
-        return
-
-    for reservation in reservations if isinstance(reservations, list) else []:
-        completed_at = parse_datetime(reservation.get("reservationEndTime"))
-        if not completed_at or not (start <= completed_at.date() <= end):
-            continue
-        saasplug_id = str(reservation.get("saasPlugId") or "")
-        record_analytics_event(
-            provider_id,
-            "RESERVATION",
-            point_id=point_id_from_saasplug_id(saasplug_id),
-            user_id=reservation.get("userId"),
-            event_key=f"reservation:{reservation.get('reservationId')}",
-            event_time=reservation.get("reservationEndTime"),
-        )
 
 
 def provider_name_for_claims(claims: dict[str, Any]) -> str:
@@ -448,80 +398,6 @@ def count_point_statuses(points: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def utc_now_naive_iso() -> str:
-    return utc_now().replace(tzinfo=None).isoformat()
-
-
-def parse_datetime(value: Any) -> datetime | None:
-    if not value:
-        return None
-    text = str(value)
-    if text.endswith("Z"):
-        text = f"{text[:-1]}+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
-
-
-def latest_reservations_by_point() -> dict[str, dict[str, Any]]:
-    """Return the latest local reservation row for each saasPlug point."""
-    try:
-        reservations = call_reservation("GET", "/api/v1/reservations")
-    except HTTPException as exc:
-        print(f"[orchestrator] Local reservation overlay skipped: {exc.detail}")
-        return {}
-
-    latest: dict[str, dict[str, Any]] = {}
-    fallback_time = datetime.min.replace(tzinfo=timezone.utc)
-    for reservation in reservations if isinstance(reservations, list) else []:
-        saasplug_id = reservation.get("saasPlugId")
-        if not saasplug_id:
-            continue
-        current_start = parse_datetime(reservation.get("reservationStartTime")) or fallback_time
-        previous_start = parse_datetime(latest.get(saasplug_id, {}).get("reservationStartTime")) or fallback_time
-        if saasplug_id not in latest or current_start >= previous_start:
-            latest[saasplug_id] = reservation
-    return latest
-
-
-def apply_local_reservation_overlay(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """
-    Reconcile provider state with saasPlug's local hold lifecycle.
-
-    Provider APIs can create holds but do not expose cancel/complete endpoints.
-    The UI should still stop treating locally cancelled, completed, or expired
-    holds as active reservations.
-    """
-    latest = latest_reservations_by_point()
-    now = utc_now()
-    reconciled: list[dict[str, Any]] = []
-    for point in points:
-        updated = dict(point)
-        reservation = latest.get(updated.get("saasPlugId"))
-        if reservation:
-            reservation_status = str(reservation.get("status") or "").lower()
-            reservation_end = parse_datetime(reservation.get("reservationEndTime"))
-            if reservation_status == "reserved" and reservation_end and reservation_end > now:
-                updated["status"] = "RESERVED"
-                updated["reservationEndTime"] = reservation.get("reservationEndTime")
-            elif updated.get("status") == "RESERVED" and (
-                reservation_status in {"cancelled", "completed"}
-                or (reservation_status == "reserved" and (reservation_end is None or reservation_end <= now))
-            ):
-                updated["status"] = "AVAILABLE"
-                updated["reservationEndTime"] = None
-        reconciled.append(updated)
-    return reconciled
-
-
 # ── Health ────────────────────────────────────────────────────
 
 @app.get("/health")
@@ -545,7 +421,7 @@ def status_overview(authorization: str = Header(...)) -> dict[str, Any]:
     ]
 
     try:
-        points = apply_local_reservation_overlay(call_cpi("GET", "/api/v1/points"))
+        points = call_cpi("GET", "/api/v1/points")
         point_status_counts = count_point_statuses(points if isinstance(points, list) else [])
         point_status_error = None
     except HTTPException as exc:
@@ -734,7 +610,6 @@ def search_points(
     # Fetch normalized points from CPI, then delegate search/filtering to
     # stateless Search Points. CPI may use its cached_point table internally.
     cpi_points = call_cpi("GET", "/api/v1/points", query={"provider": provider})
-    cpi_points = apply_local_reservation_overlay(cpi_points if isinstance(cpi_points, list) else [])
 
     search_body = {
         "points": cpi_points,
@@ -774,7 +649,6 @@ def get_point(
     authorization: Optional[str] = Header(None),
 ) -> Any:
     result = call_cpi("GET", f"/api/v1/points/{saasPlugId}")
-    result = apply_local_reservation_overlay([result])[0]
 
     # Emit CLICK analytics event
     pid = provider_id_from_saasplug_id(saasPlugId)
@@ -810,6 +684,7 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
         "userId": user_id,
         "status": reservation_status,
         "reservationEndTime": cpi_result.get("reservationEndTime", ""),
+        "durationMinutes": req.durationMinutes,
         "billingFee": 0.0,
     }
     provider_id = provider_id_from_saasplug_id(req.saasPlugId)
@@ -817,6 +692,15 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
         reservation_body["providerId"] = provider_id
 
     reservation = call_reservation("POST", "/api/v1/reservations", reservation_body)
+    if reservation.get("status") == "reserved" and provider_id:
+        record_analytics_event(
+            provider_id,
+            "RESERVATION",
+            point_id=point_id_from_saasplug_id(req.saasPlugId),
+            user_id=user_id,
+            event_key=f"reservation:{reservation.get('reservationId')}",
+            event_time=reservation.get("reservationStartTime"),
+        )
 
     return reservation
 
@@ -827,44 +711,6 @@ def get_reservation(reservationId: int, authorization: str = Header(...)) -> Any
     reservation = call_reservation("GET", f"/api/v1/reservations/{reservationId}")
     enforce_reservation_access(claims, reservation)
     return reservation
-
-
-@app.patch("/api/v1/reservations/{reservationId}")
-def update_reservation_status(
-    reservationId: int,
-    req: ReservationStatusUpdateRequest,
-    authorization: str = Header(...),
-) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "ev_user")
-
-    reservation = call_reservation("GET", f"/api/v1/reservations/{reservationId}")
-    enforce_reservation_access(claims, reservation)
-
-    requested_status = req.status.strip().lower()
-    if requested_status not in {"cancelled", "completed"}:
-        raise HTTPException(400, "Reservations can only be marked cancelled or completed")
-
-    if reservation.get("status") != "reserved":
-        raise HTTPException(400, "Only active reserved holds can be updated")
-
-    result = call_reservation("PATCH", f"/api/v1/reservations/{reservationId}", {
-        "status": requested_status,
-        "reservationEndTime": utc_now_naive_iso(),
-        "billingFee": 0.0,
-    })
-    if result.get("status") == "completed":
-        pid = provider_id_from_saasplug_id(result.get("saasPlugId", ""))
-        if pid:
-            record_analytics_event(
-                pid,
-                "RESERVATION",
-                point_id=point_id_from_saasplug_id(result.get("saasPlugId", "")),
-                user_id=result.get("userId"),
-                event_key=f"reservation:{result.get('reservationId')}",
-                event_time=result.get("reservationEndTime"),
-            )
-    return result
 
 
 @app.get("/api/v1/reservations")
@@ -963,7 +809,6 @@ def generate_invoice(req: InvoiceGenerateRequest, authorization: str = Header(..
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
     enforce_provider_id_access(claims, req.providerId)
-    sync_completed_reservations_for_invoice(req.providerId, req.periodStartDate, req.periodEndDate)
     return call_analytics("POST", "/api/v1/invoices/generate", req.model_dump())
 
 

@@ -14,9 +14,10 @@ CREATE TABLE IF NOT EXISTS reservation (
                            REFERENCES provider(provider_id) ON DELETE CASCADE,
     pointid                VARCHAR(20) NOT NULL,
     user_id                INTEGER NOT NULL,              -- ref. Identity Service
-    status                 VARCHAR(20) NOT NULL,          -- reserved/failed/completed/cancelled
+    status                 VARCHAR(20) NOT NULL,          -- reserved/failed provider outcome
     reservationstarttime   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     reservationendtime     TIMESTAMP NOT NULL,
+    duration_minutes       INTEGER,
     billing_fee            REAL DEFAULT 0
 );
 
