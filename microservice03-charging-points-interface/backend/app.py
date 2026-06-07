@@ -1,6 +1,8 @@
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -17,6 +19,7 @@ except ImportError:
 PORT = int(os.getenv("PORT", "8080"))
 TIMEOUT_SECONDS = float(os.getenv("PROVIDER_TIMEOUT_SECONDS", "10"))
 CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "60"))
+PROVIDER_LIST_CACHE_TTL_SECONDS = float(os.getenv("PROVIDER_LIST_CACHE_TTL_SECONDS", "5"))
 SOFTLAB_API_KEY = os.getenv("SOFTLAB_API_KEY", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
@@ -49,6 +52,10 @@ PROVIDER_ENDPOINTS = {
     "greenPlug": {"list_path": "/chargingPoints"},
     "bluePlug": {"list_path": "/locations"},
 }
+
+_provider_list_cache: dict[str, tuple[float, Any]] = {}
+_provider_list_locks: dict[str, Lock] = {}
+_provider_list_locks_guard = Lock()
 
 
 class ApiError(Exception):
@@ -136,6 +143,29 @@ def get_provider_config(provider: str) -> dict[str, Any]:
     if provider not in configs:
         raise ApiError(400, f"Unknown or inactive provider: {provider}")
     return configs[provider]
+
+
+def clear_provider_list_cache(provider: str | None = None) -> None:
+    if provider is None:
+        _provider_list_cache.clear()
+        return
+    _provider_list_cache.pop(provider, None)
+
+
+def get_provider_list_lock(provider: str) -> Lock:
+    with _provider_list_locks_guard:
+        return _provider_list_locks.setdefault(provider, Lock())
+
+
+def get_cached_provider_list(provider: str) -> Any | None:
+    cached = _provider_list_cache.get(provider)
+    if cached is None:
+        return None
+    cached_at, payload = cached
+    if monotonic() - cached_at > PROVIDER_LIST_CACHE_TTL_SECONDS:
+        clear_provider_list_cache(provider)
+        return None
+    return payload
 
 
 def update_provider_last_checked(provider: str) -> None:
@@ -315,8 +345,14 @@ def build_provider_headers(api_key: str | None, auth_type: str | None) -> dict[s
     return headers
 
 
-def call_provider(provider: str, method: str, path: str, body: Any | None = None, query: dict[str, Any] | None = None) -> Any:
-    provider_config = get_provider_config(provider)
+def perform_provider_request(
+    provider: str,
+    provider_config: dict[str, Any],
+    method: str,
+    path: str,
+    body: Any | None = None,
+    query: dict[str, Any] | None = None,
+) -> Any:
     base_url = provider_config["base_url"]
     url = f"{base_url}{path}"
     if query:
@@ -349,6 +385,25 @@ def call_provider(provider: str, method: str, path: str, body: Any | None = None
         ) from exc
     except json.JSONDecodeError as exc:
         raise ApiError(502, f"{provider} returned invalid JSON") from exc
+
+
+def call_provider(provider: str, method: str, path: str, body: Any | None = None, query: dict[str, Any] | None = None) -> Any:
+    provider_config = get_provider_config(provider)
+    is_list_request = method == "GET" and body is None and not query and path == provider_config["list_path"]
+    if not is_list_request or PROVIDER_LIST_CACHE_TTL_SECONDS <= 0:
+        return perform_provider_request(provider, provider_config, method, path, body, query)
+
+    cached = get_cached_provider_list(provider)
+    if cached is not None:
+        return cached
+
+    with get_provider_list_lock(provider):
+        cached = get_cached_provider_list(provider)
+        if cached is not None:
+            return cached
+        payload = perform_provider_request(provider, provider_config, method, path, body, query)
+        _provider_list_cache[provider] = (monotonic(), payload)
+        return payload
 
 
 def get_nested(data: dict[str, Any], *keys: str) -> Any:
@@ -642,6 +697,7 @@ def register_provider_config(
                 )
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config registration failed: {exc}") from exc
+    clear_provider_list_cache(provider_name)
 
 
 def set_provider_active(provider_name: str, is_active: bool) -> None:
@@ -662,6 +718,7 @@ def set_provider_active(provider_name: str, is_active: bool) -> None:
         raise
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config update failed: {exc}") from exc
+    clear_provider_list_cache(provider_name)
 
 
 class ChargingPointsHandler(BaseHTTPRequestHandler):
