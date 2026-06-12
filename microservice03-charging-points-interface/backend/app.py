@@ -20,6 +20,7 @@ PORT = int(os.getenv("PORT", "8080"))
 TIMEOUT_SECONDS = float(os.getenv("PROVIDER_TIMEOUT_SECONDS", "10"))
 CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "60"))
 PROVIDER_LIST_CACHE_TTL_SECONDS = float(os.getenv("PROVIDER_LIST_CACHE_TTL_SECONDS", "5"))
+POINT_DETAIL_CACHE_TTL_SECONDS = float(os.getenv("POINT_DETAIL_CACHE_TTL_SECONDS", "3"))
 SOFTLAB_API_KEY = os.getenv("SOFTLAB_API_KEY", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 
@@ -56,6 +57,9 @@ PROVIDER_ENDPOINTS = {
 _provider_list_cache: dict[str, tuple[float, Any]] = {}
 _provider_list_locks: dict[str, Lock] = {}
 _provider_list_locks_guard = Lock()
+_point_detail_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_point_detail_locks: dict[str, Lock] = {}
+_point_detail_locks_guard = Lock()
 
 
 class ApiError(Exception):
@@ -166,6 +170,35 @@ def get_cached_provider_list(provider: str) -> Any | None:
         clear_provider_list_cache(provider)
         return None
     return payload
+
+
+def clear_point_detail_cache(saasplug_id: str | None = None, provider: str | None = None) -> None:
+    if saasplug_id is not None:
+        _point_detail_cache.pop(saasplug_id, None)
+        return
+    if provider is not None:
+        prefix = f"{provider}-"
+        for cached_id in list(_point_detail_cache):
+            if cached_id.startswith(prefix):
+                _point_detail_cache.pop(cached_id, None)
+        return
+    _point_detail_cache.clear()
+
+
+def get_point_detail_lock(saasplug_id: str) -> Lock:
+    with _point_detail_locks_guard:
+        return _point_detail_locks.setdefault(saasplug_id, Lock())
+
+
+def get_cached_point_detail(saasplug_id: str) -> dict[str, Any] | None:
+    cached = _point_detail_cache.get(saasplug_id)
+    if cached is None:
+        return None
+    cached_at, point = cached
+    if monotonic() - cached_at > POINT_DETAIL_CACHE_TTL_SECONDS:
+        clear_point_detail_cache(saasplug_id=saasplug_id)
+        return None
+    return point
 
 
 def update_provider_last_checked(provider: str) -> None:
@@ -578,17 +611,30 @@ def list_points(provider_filter: str | None, status_filter: str | None) -> list[
     return points
 
 
-def get_point(saasplug_id: str) -> dict[str, Any]:
+def get_point(saasplug_id: str, force_refresh: bool = False) -> dict[str, Any]:
     provider, original_id = parse_saasplug_id(saasplug_id)
     api_type = get_provider_config(provider)["api_type"]
-    if api_type == "redPlug":
-        raw = call_provider(provider, "GET", f"/point/{original_id}")
-    elif api_type == "greenPlug":
-        raw = call_provider(provider, "GET", f"/chargingPoints/{original_id}")
-    else:
-        raw = call_provider(provider, "GET", f"/location/{original_id}/status")
-    point = normalize_point(provider, raw, api_type)
-    return point
+    if not force_refresh and POINT_DETAIL_CACHE_TTL_SECONDS > 0:
+        cached = get_cached_point_detail(saasplug_id)
+        if cached is not None:
+            return cached
+
+    with get_point_detail_lock(saasplug_id):
+        if not force_refresh and POINT_DETAIL_CACHE_TTL_SECONDS > 0:
+            cached = get_cached_point_detail(saasplug_id)
+            if cached is not None:
+                return cached
+
+        if api_type == "redPlug":
+            raw = call_provider(provider, "GET", f"/point/{original_id}")
+        elif api_type == "greenPlug":
+            raw = call_provider(provider, "GET", f"/chargingPoints/{original_id}")
+        else:
+            raw = call_provider(provider, "GET", f"/location/{original_id}/status")
+        point = normalize_point(provider, raw, api_type)
+        if POINT_DETAIL_CACHE_TTL_SECONDS > 0:
+            _point_detail_cache[saasplug_id] = (monotonic(), point)
+        return point
 
 
 def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
@@ -604,8 +650,10 @@ def reserve_point(saasplug_id: str, duration_minutes: int) -> dict[str, Any]:
     else:
         raw = call_provider(provider, "POST", f"/location/{original_id}/hold", query={"minutes": duration_minutes})
     response = normalize_reservation(provider, raw, api_type)
+    clear_provider_list_cache(provider)
+    clear_point_detail_cache(saasplug_id=saasplug_id)
     try:
-        refreshed_point = get_point(response["saasPlugId"])
+        refreshed_point = get_point(response["saasPlugId"], force_refresh=True)
         response["status"] = refreshed_point["status"]
         response["reservationEndTime"] = refreshed_point["reservationEndTime"] or response["reservationEndTime"]
     except ApiError:
@@ -698,6 +746,7 @@ def register_provider_config(
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config registration failed: {exc}") from exc
     clear_provider_list_cache(provider_name)
+    clear_point_detail_cache(provider=provider_name)
 
 
 def set_provider_active(provider_name: str, is_active: bool) -> None:
@@ -719,6 +768,7 @@ def set_provider_active(provider_name: str, is_active: bool) -> None:
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config update failed: {exc}") from exc
     clear_provider_list_cache(provider_name)
+    clear_point_detail_cache(provider=provider_name)
 
 
 class ChargingPointsHandler(BaseHTTPRequestHandler):

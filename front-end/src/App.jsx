@@ -40,6 +40,7 @@ const providerApiTypeOptions = [
 const statusOptions = ["AVAILABLE", "RESERVED", "UNKNOWN"];
 const DEFAULT_HOLD_MINUTES = 60;
 const MIN_HOLD_MINUTES = 1;
+const POINT_SELECTION_DEBOUNCE_MS = 700;
 
 const palette = {
   AVAILABLE: "#22c55e",
@@ -1118,10 +1119,16 @@ function PointMap({
   const onSelectRef = useRef(onSelect);
   const nodeRef = useRef(null);
   const fittedBoundsKeyRef = useRef("");
+  const pointSelectionTimerRef = useRef(null);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
   }, [onSelect]);
+
+  useEffect(
+    () => () => window.clearTimeout(pointSelectionTimerRef.current),
+    [],
+  );
 
   useEffect(() => {
     if (mapRef.current) return;
@@ -1152,7 +1159,13 @@ function PointMap({
         }),
       });
       marker.bindPopup(`<strong>${point.saasPlugId}</strong><br>${point.provider} · ${point.status}`);
-      marker.on("click", () => onSelectRef.current(point.saasPlugId));
+      marker.on("click", () => {
+        window.clearTimeout(pointSelectionTimerRef.current);
+        pointSelectionTimerRef.current = window.setTimeout(
+          () => onSelectRef.current(point.saasPlugId),
+          POINT_SELECTION_DEBOUNCE_MS,
+        );
+      });
       marker.addTo(layerRef.current);
       bounds.push([point.latitude, point.longitude]);
     });
