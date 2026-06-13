@@ -273,6 +273,8 @@ def cache_points(points: list[dict[str, Any]], raw_points_by_id: dict[str, Any])
             with connection.cursor() as cursor:
                 for point in points:
                     saasplug_id = point["saasPlugId"]
+                    if saasplug_id not in raw_points_by_id:
+                        continue
                     cursor.execute(
                         """
                         INSERT INTO cached_point(
