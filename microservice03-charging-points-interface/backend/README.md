@@ -28,7 +28,7 @@ supported API structures.
 
 ## Runtime
 
-The service is implemented in `app.py` using Python's standard library.
+The service is implemented in `app.py` using FastAPI.
 It listens on port `8080` inside Docker and is exposed on host port `8083`
 for local testing.
 

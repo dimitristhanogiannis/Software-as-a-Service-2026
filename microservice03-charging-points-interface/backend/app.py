@@ -1,12 +1,17 @@
 import json
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from time import monotonic
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
+
+import uvicorn
+from fastapi import FastAPI, Request as FastAPIRequest
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 try:
     import psycopg
@@ -68,6 +73,37 @@ class ApiError(Exception):
         self.status_code = status_code
         self.message = message
         self.details = details
+
+
+app = FastAPI(title="Charging Points Interface Service", version="1.0.0")
+
+
+@app.exception_handler(ApiError)
+async def handle_api_error(_request: FastAPIRequest, exc: ApiError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.message, "details": exc.details},
+    )
+
+
+@app.exception_handler(ValueError)
+async def handle_value_error(_request: FastAPIRequest, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"error": str(exc)})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def handle_http_error(_request: FastAPIRequest, exc: StarletteHTTPException) -> JSONResponse:
+    if exc.status_code == 404:
+        return JSONResponse(status_code=404, content={"error": "Not found"})
+    return JSONResponse(status_code=exc.status_code, content={"error": str(exc.detail)})
+
+
+@app.exception_handler(Exception)
+async def handle_unexpected_error(_request: FastAPIRequest, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content={"error": "Internal server error", "details": str(exc)},
+    )
 
 
 def db_connect():
@@ -771,136 +807,103 @@ def set_provider_active(provider_name: str, is_active: bool) -> None:
     clear_point_detail_cache(provider=provider_name)
 
 
-class ChargingPointsHandler(BaseHTTPRequestHandler):
-    server_version = "saasPlugChargingPointsInterface/1.0"
+async def read_json_body(request: FastAPIRequest) -> dict[str, Any]:
+    raw_body = await request.body()
+    if not raw_body:
+        return {}
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ApiError(400, "Invalid JSON request body") from exc
+    if not isinstance(body, dict):
+        raise ApiError(400, "JSON request body must be an object")
+    return body
 
-    def do_GET(self) -> None:
-        self.handle_request("GET")
 
-    def do_POST(self) -> None:
-        self.handle_request("POST")
+@app.get("/health")
+@app.get("/api/v1/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
 
-    def do_PATCH(self) -> None:
-        self.handle_request("PATCH")
 
-    def log_message(self, format: str, *args: Any) -> None:
-        print(f"{self.address_string()} - {format % args}")
+@app.get("/api/v1/providers")
+def list_providers() -> list[dict[str, Any]]:
+    providers = load_provider_configs()
+    return [
+        {
+            "provider": provider,
+            "baseUrl": config["base_url"],
+            "authType": config["auth_type"],
+            "apiType": config["api_type"],
+            "isActive": config["is_active"],
+        }
+        for provider, config in providers.items()
+    ]
 
-    def handle_request(self, method: str) -> None:
-        try:
-            parsed_url = urlparse(self.path)
-            path = parsed_url.path.rstrip("/") or "/"
-            query = parse_qs(parsed_url.query)
 
-            if method == "GET" and path in ("/health", "/api/v1/health"):
-                self.write_json(200, {"status": "ok"})
-                return
+@app.get("/api/v1/external-health")
+def external_health() -> list[dict[str, Any]]:
+    return check_external_provider_health()
 
-            if method == "GET" and path == "/api/v1/providers":
-                providers = load_provider_configs()
-                self.write_json(
-                    200,
-                    [
-                        {
-                            "provider": provider,
-                            "baseUrl": config["base_url"],
-                            "authType": config["auth_type"],
-                            "apiType": config["api_type"],
-                            "isActive": config["is_active"],
-                        }
-                        for provider, config in providers.items()
-                    ],
-                )
-                return
 
-            if method == "GET" and path == "/api/v1/external-health":
-                self.write_json(200, check_external_provider_health())
-                return
+@app.get("/api/v1/points")
+def points(request: FastAPIRequest) -> list[dict[str, Any]]:
+    query = parse_qs(request.url.query)
+    provider = first_query_value(query, "provider")
+    status = first_query_value(query, "status")
+    return list_points(provider, status)
 
-            if method == "GET" and path == "/api/v1/points":
-                provider = first_query_value(query, "provider")
-                status = first_query_value(query, "status")
-                self.write_json(200, list_points(provider, status))
-                return
 
-            if method == "GET" and path.startswith("/api/v1/points/"):
-                saasplug_id = path.removeprefix("/api/v1/points/")
-                self.write_json(200, get_point(saasplug_id))
-                return
+@app.post("/api/v1/points/{saasplug_id}/reserve")
+async def reserve(saasplug_id: str, request: FastAPIRequest) -> dict[str, Any]:
+    body = await read_json_body(request)
+    duration = int(body.get("durationMinutes", 60))
+    return await run_in_threadpool(reserve_point, saasplug_id, duration)
 
-            if method == "POST" and path.startswith("/api/v1/points/") and path.endswith("/reserve"):
-                saasplug_id = path.removeprefix("/api/v1/points/").removesuffix("/reserve").rstrip("/")
-                body = self.read_json_body()
-                duration = int(body.get("durationMinutes", 60))
-                self.write_json(200, reserve_point(saasplug_id, duration))
-                return
 
-            # ── Provider management endpoints ─────────────────
-            if method == "POST" and path == "/api/v1/providers/verify":
-                body = self.read_json_body()
-                result = verify_provider_api(
-                    body.get("providerName", ""),
-                    body.get("apiBaseUrl", ""),
-                    body.get("apiKey", ""),
-                    body.get("authType", "Bearer"),
-                    body.get("apiType"),
-                )
-                self.write_json(200, result)
-                return
+@app.get("/api/v1/points/{saasplug_id}")
+def point(saasplug_id: str) -> dict[str, Any]:
+    return get_point(saasplug_id)
 
-            if method == "POST" and path == "/api/v1/providers/register":
-                body = self.read_json_body()
-                register_provider_config(
-                    body.get("providerName", ""),
-                    body.get("baseUrl", ""),
-                    body.get("apiKey"),
-                    body.get("authType", "Bearer"),
-                    body.get("providerId"),
-                    body.get("apiType"),
-                )
-                self.write_json(201, {"status": "registered"})
-                return
 
-            if method == "PATCH" and path.startswith("/api/v1/providers/") and path.endswith("/activate"):
-                provider_name = path.removeprefix("/api/v1/providers/").removesuffix("/activate")
-                set_provider_active(provider_name, True)
-                self.write_json(200, {"status": "activated", "provider": provider_name})
-                return
+@app.post("/api/v1/providers/verify")
+async def verify_provider(request: FastAPIRequest) -> dict[str, Any]:
+    body = await read_json_body(request)
+    return await run_in_threadpool(
+        verify_provider_api,
+        body.get("providerName", ""),
+        body.get("apiBaseUrl", ""),
+        body.get("apiKey", ""),
+        body.get("authType", "Bearer"),
+        body.get("apiType"),
+    )
 
-            if method == "PATCH" and path.startswith("/api/v1/providers/") and path.endswith("/deactivate"):
-                provider_name = path.removeprefix("/api/v1/providers/").removesuffix("/deactivate")
-                set_provider_active(provider_name, False)
-                self.write_json(200, {"status": "deactivated", "provider": provider_name})
-                return
 
-            self.write_json(404, {"error": "Not found"})
-        except ApiError as exc:
-            self.write_json(exc.status_code, {"error": exc.message, "details": exc.details})
-        except ValueError as exc:
-            self.write_json(400, {"error": str(exc)})
-        except Exception as exc:
-            self.write_json(500, {"error": "Internal server error", "details": str(exc)})
+@app.post("/api/v1/providers/register", status_code=201)
+async def register_provider(request: FastAPIRequest) -> dict[str, str]:
+    body = await read_json_body(request)
+    await run_in_threadpool(
+        register_provider_config,
+        body.get("providerName", ""),
+        body.get("baseUrl", ""),
+        body.get("apiKey"),
+        body.get("authType", "Bearer"),
+        body.get("providerId"),
+        body.get("apiType"),
+    )
+    return {"status": "registered"}
 
-    def read_json_body(self) -> dict[str, Any]:
-        content_length = int(self.headers.get("Content-Length", "0"))
-        if content_length == 0:
-            return {}
-        raw_body = self.rfile.read(content_length).decode("utf-8")
-        try:
-            body = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
-            raise ApiError(400, "Invalid JSON request body") from exc
-        if not isinstance(body, dict):
-            raise ApiError(400, "JSON request body must be an object")
-        return body
 
-    def write_json(self, status_code: int, payload: Any) -> None:
-        response = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status_code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(response)))
-        self.end_headers()
-        self.wfile.write(response)
+@app.patch("/api/v1/providers/{provider_name}/activate")
+def activate_provider(provider_name: str) -> dict[str, str]:
+    set_provider_active(provider_name, True)
+    return {"status": "activated", "provider": provider_name}
+
+
+@app.patch("/api/v1/providers/{provider_name}/deactivate")
+def deactivate_provider(provider_name: str) -> dict[str, str]:
+    set_provider_active(provider_name, False)
+    return {"status": "deactivated", "provider": provider_name}
 
 
 def first_query_value(query: dict[str, list[str]], key: str) -> str | None:
@@ -908,11 +911,5 @@ def first_query_value(query: dict[str, list[str]], key: str) -> str | None:
     return values[0] if values else None
 
 
-def main() -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), ChargingPointsHandler)
-    print(f"Charging Points Interface listening on port {PORT}")
-    server.serve_forever()
-
-
 if __name__ == "__main__":
-    main()
+    uvicorn.run(app, host="0.0.0.0", port=PORT)

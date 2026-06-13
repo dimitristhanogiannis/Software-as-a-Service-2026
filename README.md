@@ -25,7 +25,7 @@ Aggregation platform για σημεία φόρτισης EV τρίτων παρ
 |---|---------|-----------|-----------|
 | 01 | `microservice01-orchestrator` | FastAPI (Python) | Public API gateway — δρομολογεί σε όλα τα downstream services |
 | 02 | `microservice02-identity` | FastAPI + PostgreSQL | Χρήστες, πάροχοι, operators, JWT auth |
-| 03 | `microservice03-charging-points-interface` | Python HTTP Server + PostgreSQL | Adapter για registered provider APIs τύπου 1/2/3, cache normalized points |
+| 03 | `microservice03-charging-points-interface` | FastAPI + PostgreSQL | Adapter για registered provider APIs τύπου 1/2/3, cache normalized points |
 | 04 | `microservice04-search-points` | FastAPI (stateless) | Φιλτράρισμα σημείων (provider, status, bbox, radius, minCap) |
 | 05 | `microservice05-reservation` | FastAPI + PostgreSQL | Persistence κρατήσεων, expiry sweeper |
 | 06 | `microservice06-analytics-billing` | FastAPI + SQLAlchemy + PostgreSQL | Events, analytics, τιμολόγια |
