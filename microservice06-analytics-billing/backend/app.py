@@ -172,7 +172,10 @@ def generate_invoice(
     if start > end:
         raise HTTPException(status_code=400, detail="periodStartDate must be before periodEndDate")
 
-    return services.generate_invoice(db, request.providerId, start, end)
+    try:
+        return services.generate_invoice(db, request.providerId, start, end)
+    except services.NoBillableAmountError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/v1/payments/invoices/{invoiceId}", response_model=schemas.InvoiceResponse)

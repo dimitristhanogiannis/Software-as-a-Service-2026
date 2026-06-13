@@ -11,6 +11,10 @@ RESERVATION_COMPLETED_FEE = Decimal("1.00")
 VAT_RATE = Decimal("0.24")
 
 
+class NoBillableAmountError(ValueError):
+    pass
+
+
 # ── Event Service ────────────────────────────────────────────
 
 def process_event(db: Session, event: schemas.EventCreate) -> schemas.EventResponse:
@@ -109,6 +113,9 @@ def generate_invoice(
     subtotal_amount = sum((event.cost for event in events), Decimal("0.00"))
     vat_amount = (subtotal_amount * VAT_RATE).quantize(Decimal("0.01"))
     total_amount = subtotal_amount + vat_amount
+
+    if total_amount <= Decimal("0.00"):
+        raise NoBillableAmountError("No uninvoiced amount is owed for the selected period")
 
     invoice = repositories.create_invoice_from_events(
         db, provider_id, start_date, end_date,
