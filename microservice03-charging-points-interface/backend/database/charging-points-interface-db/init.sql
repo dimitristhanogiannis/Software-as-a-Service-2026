@@ -12,12 +12,12 @@ CREATE TABLE IF NOT EXISTS provider_config (
     api_key            VARCHAR(255),
     auth_type          VARCHAR(50) NOT NULL DEFAULT 'Bearer',
     api_type           VARCHAR(50),
-    is_active          BOOLEAN NOT NULL DEFAULT TRUE,
     last_checked_at    TIMESTAMP,
     provider_id        INTEGER
 );
 
 ALTER TABLE provider_config ADD COLUMN IF NOT EXISTS api_type VARCHAR(50);
+ALTER TABLE provider_config DROP COLUMN IF EXISTS is_active;
 
 CREATE TABLE IF NOT EXISTS cached_point (
     cache_id             SERIAL PRIMARY KEY,

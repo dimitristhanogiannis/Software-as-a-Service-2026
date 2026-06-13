@@ -29,7 +29,6 @@ models.Base.metadata.create_all(bind=engine)
 def ensure_schema_updates() -> None:
     statements = [
         "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2) DEFAULT 0",
-        "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE",
         "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS event_key VARCHAR(255)",
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_ev_event_key_unique
@@ -50,7 +49,6 @@ def ensure_schema_updates() -> None:
         "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(5,4) DEFAULT 0.24",
         "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS total_amount NUMERIC(12,2) DEFAULT 0",
-        "ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE",
         """
         ALTER TABLE provider_invoice
         DROP CONSTRAINT IF EXISTS provider_invoice_provider_id_period_start_date_period_end_date_key
@@ -124,17 +122,15 @@ def get_global_analytics(
 
 @app.get("/api/v1/invoices", response_model=List[schemas.InvoiceResponse])
 def list_invoices(
-    paid: Optional[bool] = Query(None),
     sort: str = Query("newest"),
     db: Session = Depends(get_db),
 ):
-    return services.get_all_invoices(db, paid=paid, sort=sort)
+    return services.get_all_invoices(db, sort=sort)
 
 
 @app.get("/api/v1/invoices/providers/{providerId}", response_model=List[schemas.InvoiceResponse])
 def list_provider_invoices(
     providerId: int,
-    paid: Optional[bool] = Query(None),
     sort: str = Query("newest"),
     db: Session = Depends(get_db),
 ):
@@ -142,7 +138,7 @@ def list_provider_invoices(
     exists = db.query(provider).filter(provider.provider_id == providerId).first()
     if not exists:
         raise HTTPException(status_code=404, detail="Provider not found")
-    return services.get_invoices_for_provider(db, providerId, paid=paid, sort=sort)
+    return services.get_invoices_for_provider(db, providerId, sort=sort)
 
 
 @app.get("/api/v1/invoices/{invoiceId}", response_model=schemas.InvoiceResponse)
@@ -176,15 +172,6 @@ def generate_invoice(
         return services.generate_invoice(db, request.providerId, start, end)
     except services.NoBillableAmountError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/v1/payments/invoices/{invoiceId}", response_model=schemas.InvoiceResponse)
-def pay_invoice(invoiceId: int, db: Session = Depends(get_db)):
-    invoice = services.mark_invoice_paid(db, invoiceId)
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-    return invoice
-
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8080)

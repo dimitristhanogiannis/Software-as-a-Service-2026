@@ -18,13 +18,12 @@ CREATE TABLE IF NOT EXISTS analytics_event (
     user_id      INTEGER,
     metadata     VARCHAR(255),
     event_key    VARCHAR(255),
-    cost         NUMERIC(12,2) DEFAULT 0,
-    is_paid      BOOLEAN DEFAULT FALSE
+    cost         NUMERIC(12,2) DEFAULT 0
 );
 
 ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2) DEFAULT 0;
-ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
 ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS event_key VARCHAR(255);
+ALTER TABLE analytics_event DROP COLUMN IF EXISTS is_paid;
 
 CREATE INDEX IF NOT EXISTS idx_ev_time   ON analytics_event(event_time);
 CREATE INDEX IF NOT EXISTS idx_ev_type   ON analytics_event(event_type);
@@ -51,8 +50,7 @@ CREATE TABLE IF NOT EXISTS provider_invoice (
     subtotal_amount     NUMERIC(12,2) DEFAULT 0,
     vat_rate            NUMERIC(5,4) DEFAULT 0.24,
     vat_amount          NUMERIC(12,2) DEFAULT 0,
-    total_amount        NUMERIC(12,2) DEFAULT 0,
-    is_paid             BOOLEAN DEFAULT FALSE
+    total_amount        NUMERIC(12,2) DEFAULT 0
 );
 
 ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS searches_count INTEGER DEFAULT 0;
@@ -62,7 +60,7 @@ ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS subtotal_amount NUMERIC(12
 ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(5,4) DEFAULT 0.24;
 ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2) DEFAULT 0;
 ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS total_amount NUMERIC(12,2) DEFAULT 0;
-ALTER TABLE provider_invoice ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT FALSE;
+ALTER TABLE provider_invoice DROP COLUMN IF EXISTS is_paid;
 
 ALTER TABLE provider_invoice
     DROP CONSTRAINT IF EXISTS provider_invoice_provider_id_period_start_date_period_end_date_key;

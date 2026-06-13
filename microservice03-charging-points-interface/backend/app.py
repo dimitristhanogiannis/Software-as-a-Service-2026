@@ -134,7 +134,6 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
             "base_url": config["base_url"],
             "api_key": SOFTLAB_API_KEY,
             "auth_type": "Bearer",
-            "is_active": True,
             "api_type": provider,
             "list_path": PROVIDER_ENDPOINTS[provider]["list_path"],
         }
@@ -150,9 +149,8 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT provider_name, base_url, api_key, auth_type, is_active, api_type
+                    SELECT provider_name, base_url, api_key, auth_type, api_type
                     FROM provider_config
-                    WHERE is_active = TRUE
                     """
                 )
                 rows = cursor.fetchall()
@@ -171,7 +169,6 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
             "base_url": row["base_url"].rstrip("/"),
             "api_key": row["api_key"] or SOFTLAB_API_KEY,
             "auth_type": row["auth_type"] or "Bearer",
-            "is_active": row["is_active"],
             "api_type": api_type,
             "list_path": PROVIDER_ENDPOINTS[api_type]["list_path"],
         }
@@ -181,7 +178,7 @@ def load_provider_configs() -> dict[str, dict[str, Any]]:
 def get_provider_config(provider: str) -> dict[str, Any]:
     configs = load_provider_configs()
     if provider not in configs:
-        raise ApiError(400, f"Unknown or inactive provider: {provider}")
+        raise ApiError(400, f"Unknown provider: {provider}")
     return configs[provider]
 
 
@@ -769,13 +766,12 @@ def register_provider_config(
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    INSERT INTO provider_config(provider_name, base_url, api_key, auth_type, is_active, provider_id, api_type)
-                    VALUES (%s, %s, %s, %s, TRUE, %s, %s)
+                    INSERT INTO provider_config(provider_name, base_url, api_key, auth_type, provider_id, api_type)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (provider_name) DO UPDATE SET
                         base_url = EXCLUDED.base_url,
                         api_key = EXCLUDED.api_key,
                         auth_type = EXCLUDED.auth_type,
-                        is_active = TRUE,
                         provider_id = EXCLUDED.provider_id,
                         api_type = EXCLUDED.api_type
                     """,
@@ -783,28 +779,6 @@ def register_provider_config(
                 )
     except psycopg.Error as exc:
         raise ApiError(500, f"Provider config registration failed: {exc}") from exc
-    clear_provider_list_cache(provider_name)
-    clear_point_detail_cache(provider=provider_name)
-
-
-def set_provider_active(provider_name: str, is_active: bool) -> None:
-    """Activate or deactivate a provider_config row."""
-    connection = db_connect()
-    if connection is None:
-        raise ApiError(503, "CPI database unavailable")
-    try:
-        with connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE provider_config SET is_active = %s WHERE provider_name = %s",
-                    (is_active, provider_name),
-                )
-                if cursor.rowcount == 0:
-                    raise ApiError(404, f"Provider config not found: {provider_name}")
-    except ApiError:
-        raise
-    except psycopg.Error as exc:
-        raise ApiError(500, f"Provider config update failed: {exc}") from exc
     clear_provider_list_cache(provider_name)
     clear_point_detail_cache(provider=provider_name)
 
@@ -837,7 +811,6 @@ def list_providers() -> list[dict[str, Any]]:
             "baseUrl": config["base_url"],
             "authType": config["auth_type"],
             "apiType": config["api_type"],
-            "isActive": config["is_active"],
         }
         for provider, config in providers.items()
     ]
@@ -894,18 +867,6 @@ async def register_provider(request: FastAPIRequest) -> dict[str, str]:
         body.get("apiType"),
     )
     return {"status": "registered"}
-
-
-@app.patch("/api/v1/providers/{provider_name}/activate")
-def activate_provider(provider_name: str) -> dict[str, str]:
-    set_provider_active(provider_name, True)
-    return {"status": "activated", "provider": provider_name}
-
-
-@app.patch("/api/v1/providers/{provider_name}/deactivate")
-def deactivate_provider(provider_name: str) -> dict[str, str]:
-    set_provider_active(provider_name, False)
-    return {"status": "deactivated", "provider": provider_name}
 
 
 def first_query_value(query: dict[str, list[str]], key: str) -> str | None:

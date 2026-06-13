@@ -24,7 +24,6 @@ def event_to_response(event: models.AnalyticsEvent) -> schemas.EventResponse:
         metadata=event.event_metadata,
         eventKey=event.event_key,
         cost=event.cost or Decimal("0.00"),
-        isPaid=event.is_paid or False,
     )
 
 
@@ -57,7 +56,6 @@ def invoice_to_response(
         vatRate=vat_rate,
         vatAmount=vat_amount,
         totalAmount=invoice.total_amount or Decimal("0.00"),
-        isPaid=invoice.is_paid or False,
     )
 
 
@@ -84,7 +82,6 @@ def create_event(
                 event_metadata=event.metadata,
                 event_key=event_key,
                 cost=cost,
-                is_paid=True,
             )
             return existing
 
@@ -102,7 +99,6 @@ def create_event(
         "event_metadata": event.metadata,
         "event_key": event_key,
         "cost": cost,
-        "is_paid": False,
     }
     if event.eventTime is not None:
         event_values["event_time"] = event.eventTime
@@ -167,12 +163,9 @@ def get_top_providers_by_reservations(db: Session, limit: int = 5):
 def get_invoices_for_provider(
     db: Session,
     provider_id: int,
-    paid: bool | None = None,
     sort: str = "newest",
 ) -> list[models.ProviderInvoice]:
     query = db.query(models.ProviderInvoice).filter(models.ProviderInvoice.provider_id == provider_id)
-    if paid is not None:
-        query = query.filter(models.ProviderInvoice.is_paid == paid)
     if sort == "amount_desc":
         query = query.order_by(models.ProviderInvoice.total_amount.desc())
     elif sort == "amount_asc":
@@ -202,12 +195,9 @@ def get_invoices_for_provider(
 
 def get_all_invoices(
     db: Session,
-    paid: bool | None = None,
     sort: str = "newest",
 ) -> list[models.ProviderInvoice]:
     query = db.query(models.ProviderInvoice)
-    if paid is not None:
-        query = query.filter(models.ProviderInvoice.is_paid == paid)
     if sort == "amount_desc":
         query = query.order_by(models.ProviderInvoice.total_amount.desc())
     elif sort == "amount_asc":
@@ -346,7 +336,6 @@ def create_invoice_from_events(
         vat_rate=vat_rate,
         vat_amount=vat_amount,
         total_amount=total_amount,
-        is_paid=False,
     )
     db.add(invoice)
     db.flush()
@@ -357,20 +346,6 @@ def create_invoice_from_events(
     db.commit()
     db.refresh(invoice)
     return invoice
-
-
-def mark_invoice_paid(
-    db: Session,
-    invoice_id: int,
-) -> models.ProviderInvoice | None:
-    invoice = get_invoice_by_id(db, invoice_id)
-    if not invoice:
-        return None
-    invoice.is_paid = True
-    db.commit()
-    db.refresh(invoice)
-    return invoice
-
 
 # ── Provider Repository ──────────────────────────────────────
 

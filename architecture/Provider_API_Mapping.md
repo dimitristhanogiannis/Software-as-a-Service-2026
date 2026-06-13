@@ -17,7 +17,7 @@ SOFTLAB_API_KEY
 Provider connection records are stored in the Charging Points Interface DB:
 
 ```text
-provider_config(provider_name, base_url, api_key, auth_type, is_active)
+provider_config(provider_name, base_url, api_key, auth_type)
 ```
 
 The runtime API key comes from `SOFTLAB_API_KEY` unless a provider-specific

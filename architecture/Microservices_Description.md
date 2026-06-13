@@ -161,7 +161,6 @@ Responsibilities:
 - aggregate provider-specific analytics
 - expose global operator analytics
 - calculate billing summaries and provider invoice snapshots
-- track payment status at invoice-summary level
 
 Owned database:
 

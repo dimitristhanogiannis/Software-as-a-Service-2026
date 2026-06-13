@@ -451,7 +451,7 @@ p {
 }
 
 .invoice-filters {
-  grid-template-columns: repeat(2, minmax(160px, 240px));
+  grid-template-columns: minmax(160px, 240px);
 }
 
 .invoice-list {
@@ -518,11 +518,6 @@ p {
 .invoice-line b,
 .invoice-totals strong {
   font-size: 14px;
-}
-
-.pill.paid {
-  color: #14532d;
-  background: #dcfce7;
 }
 
 .bar-chart {

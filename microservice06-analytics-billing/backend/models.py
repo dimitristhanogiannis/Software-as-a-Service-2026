@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, Numeric, Date, ForeignKey, DateTime, text
+from sqlalchemy import Column, Integer, String, Numeric, Date, ForeignKey, DateTime, text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -23,7 +23,6 @@ class AnalyticsEvent(Base):
     event_metadata = Column("metadata", String(255), nullable=True)
     event_key = Column(String(255), nullable=True, unique=True)
     cost = Column(Numeric(12, 2), default=0)
-    is_paid = Column(Boolean, default=False)
 
     provider = relationship("Provider")
 
@@ -42,7 +41,6 @@ class ProviderInvoice(Base):
     vat_rate = Column(Numeric(5, 4), default=0.24)
     vat_amount = Column(Numeric(12, 2), default=0)
     total_amount = Column(Numeric(12, 2), default=0)
-    is_paid = Column(Boolean, default=False)
 
     provider = relationship("Provider")
 

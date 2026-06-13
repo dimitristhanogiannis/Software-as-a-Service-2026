@@ -110,4 +110,4 @@ cd .. && python testing/e2e_smoke.py
 
 Η `analytics-billing-db` χρησιμοποιείται μόνο για `append-only events`, analytics snapshots και invoice summaries.
 
-Δεν είναι η authoritative πηγή για: reservations, invoices, payments, provider registration — αυτά μένουν στα transactional schemas των αντίστοιχων services.
+Δεν είναι η authoritative πηγή για: reservations, invoices και provider registration — αυτά μένουν στα transactional schemas των αντίστοιχων services.

@@ -69,20 +69,18 @@ def get_global_analytics(
 def get_invoices_for_provider(
     db: Session,
     provider_id: int,
-    paid: bool | None = None,
     sort: str = "newest",
 ) -> list[schemas.InvoiceResponse]:
-    invoices = repositories.get_invoices_for_provider(db, provider_id, paid=paid, sort=sort)
+    invoices = repositories.get_invoices_for_provider(db, provider_id, sort=sort)
     provider_name = repositories.get_provider_name(db, provider_id)
     return [repositories.invoice_to_response(inv, provider_name) for inv in invoices]
 
 
 def get_all_invoices(
     db: Session,
-    paid: bool | None = None,
     sort: str = "newest",
 ) -> list[schemas.InvoiceResponse]:
-    invoices = repositories.get_all_invoices(db, paid=paid, sort=sort)
+    invoices = repositories.get_all_invoices(db, sort=sort)
     return [
         repositories.invoice_to_response(invoice, repositories.get_provider_name(db, invoice.provider_id))
         for invoice in invoices
@@ -124,18 +122,6 @@ def generate_invoice(
     )
     provider_name = repositories.get_provider_name(db, provider_id)
     return repositories.invoice_to_response(invoice, provider_name)
-
-
-def mark_invoice_paid(
-    db: Session,
-    invoice_id: int,
-) -> schemas.InvoiceResponse | None:
-    invoice = repositories.mark_invoice_paid(db, invoice_id)
-    if not invoice:
-        return None
-    provider_name = repositories.get_provider_name(db, invoice.provider_id)
-    return repositories.invoice_to_response(invoice, provider_name)
-
 
 # ── Provider Service ─────────────────────────────────────────
 

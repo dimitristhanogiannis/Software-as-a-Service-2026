@@ -10,13 +10,6 @@ EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
 
-DO $$
-BEGIN
-    CREATE TYPE subscription_status AS ENUM ('pending', 'active', 'suspended', 'cancelled');
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
 CREATE TABLE IF NOT EXISTS "user" (
     user_id       SERIAL PRIMARY KEY,
     username      VARCHAR(255) NOT NULL UNIQUE,
@@ -41,9 +34,6 @@ CREATE TABLE IF NOT EXISTS provider (
     vat_number              VARCHAR(50),
     contact_email           VARCHAR(255),
     brand_color             VARCHAR(7) DEFAULT '#64748b',
-    subscription_status     subscription_status NOT NULL DEFAULT 'pending',
-    subscription_started_at TIMESTAMP,
-    subscription_ended_at   TIMESTAMP,
     api_base_url            VARCHAR(500),
     api_key_encrypted       TEXT,
     auth_type               VARCHAR(50) DEFAULT 'Bearer',
@@ -53,13 +43,14 @@ CREATE TABLE IF NOT EXISTS provider (
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255);
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS brand_color VARCHAR(7) DEFAULT '#64748b';
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS vat_number VARCHAR(50);
-ALTER TABLE provider ADD COLUMN IF NOT EXISTS subscription_status subscription_status NOT NULL DEFAULT 'pending';
-ALTER TABLE provider ADD COLUMN IF NOT EXISTS subscription_started_at TIMESTAMP;
-ALTER TABLE provider ADD COLUMN IF NOT EXISTS subscription_ended_at TIMESTAMP;
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS api_base_url VARCHAR(500);
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS api_key_encrypted TEXT;
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS auth_type VARCHAR(50) DEFAULT 'Bearer';
 ALTER TABLE provider ADD COLUMN IF NOT EXISTS registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE provider DROP COLUMN IF EXISTS subscription_status;
+ALTER TABLE provider DROP COLUMN IF EXISTS subscription_started_at;
+ALTER TABLE provider DROP COLUMN IF EXISTS subscription_ended_at;
+DROP TYPE IF EXISTS subscription_status;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_provider_name_unique ON provider(provider_name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_vat_number_unique
     ON provider (LOWER(BTRIM(vat_number)))

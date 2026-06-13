@@ -2,9 +2,9 @@
 saasPlug - microservice02 - Identity Service
 =============================================
 
-Authentication, user management, and provider subscription lifecycle.
-Handles EV user registration, login, JWT issuance, provider registration
-(UC03), and subscription activate/deactivate/cancel flows.
+Authentication, user management, and provider registration.
+Handles EV user registration, login, JWT issuance, and provider registration
+(UC03).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, Header, Query
+from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
 
 try:
@@ -82,9 +82,6 @@ class ProviderProfile(BaseModel):
     contactEmail: Optional[str] = None
     vatNumber: Optional[str] = None
     brandColor: str = "#64748b"
-    subscriptionStatus: str
-    subscriptionStartedAt: Optional[str] = None
-    subscriptionEndedAt: Optional[str] = None
     registeredAt: Optional[str] = None
 
 
@@ -107,7 +104,7 @@ class TokenClaims(BaseModel):
 
 app = FastAPI(
     title="saasPlug Identity Service",
-    description="Authentication, user management, and provider subscription lifecycle.",
+    description="Authentication, user management, and provider registration.",
     version="1.0.0",
 )
 
@@ -207,9 +204,6 @@ def row_to_provider_profile(row: dict[str, Any]) -> ProviderProfile:
         contactEmail=row.get("contact_email"),
         vatNumber=row.get("vat_number"),
         brandColor=row.get("brand_color") or "#64748b",
-        subscriptionStatus=row["subscription_status"],
-        subscriptionStartedAt=iso_from_db(row.get("subscription_started_at")),
-        subscriptionEndedAt=iso_from_db(row.get("subscription_ended_at")),
         registeredAt=iso_from_db(row.get("registered_at")),
     )
 
@@ -405,9 +399,9 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
                     """
                     INSERT INTO provider(
                         user_id, provider_name, contact_email, vat_number, brand_color,
-                        subscription_status, api_base_url, api_key_encrypted, auth_type
+                        api_base_url, api_key_encrypted, auth_type
                     )
-                    VALUES (%s, %s, %s, %s, %s, 'pending', %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING *
                     """,
                     (
@@ -433,7 +427,7 @@ def register_provider(req: ProviderRegisterRequest) -> ProviderProfile:
 
 
 @app.get("/api/v1/providers", response_model=list[ProviderProfile])
-def list_providers(status: Optional[str] = Query(None)) -> list[ProviderProfile]:
+def list_providers() -> list[ProviderProfile]:
     connection = db_connect()
     if connection is None:
         raise HTTPException(503, "Identity database unavailable")
@@ -442,13 +436,7 @@ def list_providers(status: Optional[str] = Query(None)) -> list[ProviderProfile]
         with connection:
             ensure_provider_schema(connection)
             with connection.cursor() as cur:
-                if status:
-                    cur.execute(
-                        "SELECT * FROM provider WHERE subscription_status = %s ORDER BY provider_id",
-                        (status,),
-                    )
-                else:
-                    cur.execute("SELECT * FROM provider ORDER BY provider_id")
+                cur.execute("SELECT * FROM provider ORDER BY provider_id")
                 rows = cur.fetchall()
     except psycopg.Error as exc:
         raise HTTPException(500, f"Provider list failed: {exc}") from exc
@@ -478,62 +466,3 @@ def get_provider(providerId: int) -> ProviderProfile:
     if row is None:
         raise HTTPException(404, "Provider not found")
     return row_to_provider_profile(row)
-
-
-def _update_subscription_status(provider_id: int, new_status: str) -> ProviderProfile:
-    connection = db_connect()
-    if connection is None:
-        raise HTTPException(503, "Identity database unavailable")
-
-    timestamp_col = None
-    if new_status == "active":
-        timestamp_col = "subscription_started_at"
-    elif new_status in ("suspended", "cancelled"):
-        timestamp_col = "subscription_ended_at"
-
-    try:
-        with connection:
-            ensure_provider_schema(connection)
-            with connection.cursor() as cur:
-                if timestamp_col:
-                    cur.execute(
-                        f"""
-                        UPDATE provider
-                        SET subscription_status = %s, {timestamp_col} = CURRENT_TIMESTAMP
-                        WHERE provider_id = %s
-                        RETURNING *
-                        """,
-                        (new_status, provider_id),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        UPDATE provider SET subscription_status = %s
-                        WHERE provider_id = %s RETURNING *
-                        """,
-                        (new_status, provider_id),
-                    )
-                row = cur.fetchone()
-    except psycopg.Error as exc:
-        raise HTTPException(500, f"Status update failed: {exc}") from exc
-    finally:
-        connection.close()
-
-    if row is None:
-        raise HTTPException(404, "Provider not found")
-    return row_to_provider_profile(row)
-
-
-@app.patch("/api/v1/providers/{providerId}/activate", response_model=ProviderProfile)
-def activate_provider(providerId: int) -> ProviderProfile:
-    return _update_subscription_status(providerId, "active")
-
-
-@app.patch("/api/v1/providers/{providerId}/deactivate", response_model=ProviderProfile)
-def deactivate_provider(providerId: int) -> ProviderProfile:
-    return _update_subscription_status(providerId, "suspended")
-
-
-@app.patch("/api/v1/providers/{providerId}/cancel", response_model=ProviderProfile)
-def cancel_provider(providerId: int) -> ProviderProfile:
-    return _update_subscription_status(providerId, "cancelled")

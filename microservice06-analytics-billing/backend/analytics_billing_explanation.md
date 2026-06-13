@@ -73,5 +73,5 @@ Orchestrator  →  Controller (app.py)
 | Πίνακας | Περιγραφή |
 |---|---|
 | `provider` | Πάροχοι (id, όνομα) |
-| `analytics_event` | Γεγονότα χρηστών (τύπος, πάροχος, κόστος, is_paid) |
+| `analytics_event` | Γεγονότα χρηστών (τύπος, πάροχος, κόστος) |
 | `provider_invoice` | Μηνιαία τιμολόγια ανά πάροχο |

@@ -289,7 +289,7 @@ def remember_provider(provider: dict[str, Any]) -> None:
 
 
 def refresh_provider_lookup() -> None:
-    providers = call_identity("GET", "/api/v1/providers", query={"status": "active"})
+    providers = call_identity("GET", "/api/v1/providers")
     for provider in providers if isinstance(providers, list) else []:
         remember_provider(provider)
 
@@ -461,12 +461,6 @@ def login(req: LoginRequest) -> Any:
     return call_identity("POST", "/api/v1/auth/login", req.model_dump())
 
 
-@app.get("/api/v1/auth/me")
-def get_current_user(authorization: str = Header(...)) -> Any:
-    claims = validate_token(authorization)
-    return call_identity("GET", f"/api/v1/users/{claims['userId']}")
-
-
 # ── Provider Management (UC03) ───────────────────────────────
 
 @app.post("/api/v1/providers/register", status_code=201)
@@ -490,15 +484,12 @@ def register_provider(req: ProviderRegisterRequest) -> Any:
             "details": verify_result.get("error"),
         })
 
-    # Step 2: Register in Identity (creates user + provider record, status=pending)
+    # Step 2: Register in Identity (creates user + provider record)
     provider_profile = call_identity("POST", "/api/v1/providers/register", request_body)
     provider_id = provider_profile["providerId"]
     provider_name = provider_profile["providerName"]
 
-    # Step 3: Activate subscription in Identity
-    call_identity("PATCH", f"/api/v1/providers/{provider_id}/activate")
-
-    # Step 4: Register provider config in CPI
+    # Step 3: Register provider config in CPI
     call_cpi("POST", "/api/v1/providers/register", {
         "providerName": provider_name,
         "baseUrl": req.apiBaseUrl,
@@ -508,7 +499,7 @@ def register_provider(req: ProviderRegisterRequest) -> Any:
         "providerId": provider_id,
     })
 
-    # Step 5: Register provider in downstream services
+    # Step 4: Register provider in downstream services
     downstream_body = {"providerId": provider_id, "providerName": provider_name}
     for svc_call in (call_search, call_reservation, call_analytics):
         try:
@@ -524,71 +515,13 @@ def register_provider(req: ProviderRegisterRequest) -> Any:
 
 @app.get("/api/v1/providers")
 def list_providers() -> Any:
-    return call_identity("GET", "/api/v1/providers", query={"status": "active"})
+    return call_identity("GET", "/api/v1/providers")
 
 
 @app.get("/api/v1/providers/{providerId}")
 def get_provider(providerId: int, authorization: str = Header(...)) -> Any:
     validate_token(authorization)
     return call_identity("GET", f"/api/v1/providers/{providerId}")
-
-
-@app.patch("/api/v1/providers/{providerId}/activate")
-def activate_provider(providerId: int, authorization: str = Header(...)) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "provider", "operator")
-
-    # Get provider name from Identity
-    provider = call_identity("GET", f"/api/v1/providers/{providerId}")
-    provider_name = provider["providerName"]
-
-    # Activate in Identity
-    result = call_identity("PATCH", f"/api/v1/providers/{providerId}/activate")
-
-    # Activate in CPI
-    try:
-        call_cpi("PATCH", f"/api/v1/providers/{provider_name}/activate")
-    except Exception as exc:
-        print(f"[orchestrator] CPI activate warning: {exc}")
-
-    remember_provider(result)
-    return result
-
-
-@app.patch("/api/v1/providers/{providerId}/deactivate")
-def deactivate_provider(providerId: int, authorization: str = Header(...)) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "provider", "operator")
-
-    provider = call_identity("GET", f"/api/v1/providers/{providerId}")
-    provider_name = provider["providerName"]
-
-    result = call_identity("PATCH", f"/api/v1/providers/{providerId}/deactivate")
-
-    try:
-        call_cpi("PATCH", f"/api/v1/providers/{provider_name}/deactivate")
-    except Exception as exc:
-        print(f"[orchestrator] CPI deactivate warning: {exc}")
-
-    return result
-
-
-@app.patch("/api/v1/providers/{providerId}/cancel")
-def cancel_provider(providerId: int, authorization: str = Header(...)) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "provider", "operator")
-
-    provider = call_identity("GET", f"/api/v1/providers/{providerId}")
-    provider_name = provider["providerName"]
-
-    result = call_identity("PATCH", f"/api/v1/providers/{providerId}/cancel")
-
-    try:
-        call_cpi("PATCH", f"/api/v1/providers/{provider_name}/deactivate")
-    except Exception as exc:
-        print(f"[orchestrator] CPI deactivate warning: {exc}")
-
-    return result
 
 
 # ── Search Points (UC01) ─────────────────────────────────────
@@ -773,26 +706,24 @@ def get_global_analytics(
 @app.get("/api/v1/invoices")
 def list_invoices(
     authorization: str = Header(...),
-    paid: Optional[bool] = Query(None),
     sort: str = Query("newest"),
 ) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "operator")
-    return call_analytics("GET", "/api/v1/invoices", query={"paid": paid, "sort": sort})
+    return call_analytics("GET", "/api/v1/invoices", query={"sort": sort})
 
 
 @app.get("/api/v1/invoices/providers/{providerId}")
 def list_provider_invoices(
     providerId: int,
     authorization: str = Header(...),
-    paid: Optional[bool] = Query(None),
     sort: str = Query("newest"),
 ) -> Any:
     claims = validate_token(authorization)
     require_role(claims, "provider", "operator")
     enforce_provider_id_access(claims, providerId)
     return call_analytics("GET", f"/api/v1/invoices/providers/{providerId}",
-                          query={"paid": paid, "sort": sort})
+                          query={"sort": sort})
 
 
 @app.get("/api/v1/invoices/{invoiceId}")
@@ -810,26 +741,3 @@ def generate_invoice(req: InvoiceGenerateRequest, authorization: str = Header(..
     require_role(claims, "provider", "operator")
     enforce_provider_id_access(claims, req.providerId)
     return call_analytics("POST", "/api/v1/invoices/generate", req.model_dump())
-
-
-@app.post("/api/v1/payments/invoices/{invoiceId}")
-def pay_invoice(invoiceId: int, authorization: str = Header(...)) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "provider")
-    invoice = call_analytics("GET", f"/api/v1/invoices/{invoiceId}")
-    enforce_provider_id_access(claims, invoice.get("providerId"))
-    return call_analytics("POST", f"/api/v1/payments/invoices/{invoiceId}")
-
-
-# ── Exports ───────────────────────────────────────────────────
-
-@app.get("/api/v1/exports/providers/{providerId}/logs")
-def export_provider_logs(
-    providerId: int,
-    authorization: str = Header(...),
-    eventType: Optional[str] = Query(None),
-) -> Any:
-    claims = validate_token(authorization)
-    require_role(claims, "provider", "operator")
-    return call_analytics("GET", f"/api/v1/exports/providers/{providerId}/logs",
-                          query={"eventType": eventType})

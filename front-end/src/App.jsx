@@ -262,7 +262,7 @@ function App() {
   const [reservationDuration, setReservationDuration] = useState(String(DEFAULT_HOLD_MINUTES));
   const [analytics, setAnalytics] = useState(null);
   const [invoices, setInvoices] = useState([]);
-  const [invoiceFilters, setInvoiceFilters] = useState({ paid: "", sort: "newest" });
+  const [invoiceFilters, setInvoiceFilters] = useState({ sort: "newest" });
   const [invoiceForm, setInvoiceForm] = useState({
     providerId: "",
     periodStartDate: dateInputMonthStart(),
@@ -599,7 +599,6 @@ function App() {
   async function loadInvoices(nextFilters = invoiceFilters) {
     if (!session || !canViewAnalytics) return;
     const params = new URLSearchParams();
-    if (nextFilters.paid) params.set("paid", nextFilters.paid);
     if (nextFilters.sort) params.set("sort", nextFilters.sort);
     const path =
       session.role === "operator"
@@ -1710,7 +1709,6 @@ function exportInvoicePdf(invoice) {
           </div>
           <div>
             <div><strong>Period:</strong> ${escapeHtml(invoice.periodStartDate)} to ${escapeHtml(invoice.periodEndDate)}</div>
-            <div><strong>Status:</strong> <span class="status">${invoice.isPaid ? "Paid" : "Unpaid"}</span></div>
           </div>
         </div>
         <table>
@@ -1829,14 +1827,6 @@ function AnalyticsPage({
         </form>
         <div className="invoice-filters">
           <label>
-            Paid
-            <select value={invoiceFilters.paid} onChange={(event) => updateInvoiceFilter("paid", event.target.value)}>
-              <option value="">All</option>
-              <option value="false">Unpaid</option>
-              <option value="true">Paid</option>
-            </select>
-          </label>
-          <label>
             Sort
             <select value={invoiceFilters.sort} onChange={(event) => updateInvoiceFilter("sort", event.target.value)}>
               <option value="newest">Newest period</option>
@@ -1862,7 +1852,6 @@ function AnalyticsPage({
                     {invoice.periodEndDate}
                   </p>
                 </div>
-                <span className={`pill ${invoice.isPaid ? "paid" : ""}`}>{invoice.isPaid ? "Paid" : "Unpaid"}</span>
               </div>
               <div className="invoice-breakdown">
                 <InvoiceLine label="Reservations" count={invoice.reservationsCount} unit={invoice.reservationUnitFee} amount={invoice.reservationsAmount} />

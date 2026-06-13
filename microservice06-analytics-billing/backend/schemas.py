@@ -39,7 +39,6 @@ class EventResponse(BaseModel):
     metadata: Optional[str] = None
     eventKey: Optional[str] = None
     cost: Decimal
-    isPaid: bool
 
 
 class ProviderAnalyticsResponse(BaseModel):
@@ -75,4 +74,3 @@ class InvoiceResponse(BaseModel):
     vatRate: Decimal
     vatAmount: Decimal
     totalAmount: Decimal
-    isPaid: bool
