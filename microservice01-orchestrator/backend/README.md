@@ -27,3 +27,10 @@ the CPI provider config, and forwards the real provider ID/name to Search,
 Reservation, and Analytics. The request includes an `apiType` selecting one of
 the three supported provider API structures and a `brandColor` used by the
 frontend map.
+
+## Analytics Events
+
+Search, click, and successful reservation events are published to the durable
+RabbitMQ `analytics.events` queue. RabbitMQ confirms each publish before the
+orchestrator considers it accepted. Analytics reads, invoice operations, and
+provider registration continue to use synchronous HTTP.

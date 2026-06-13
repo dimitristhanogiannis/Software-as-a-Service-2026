@@ -86,6 +86,8 @@ Backend host ports:
 | Search Points | saasplug-search-backend | 8084 |
 | Reservation | saasplug-reservation-backend | 8085 |
 | Analytics & Billing | saasplug-analytics-billing-backend | 8086 |
+| RabbitMQ AMQP | saasplug-rabbitmq | 5672 |
+| RabbitMQ management UI | saasplug-rabbitmq | 15672 |
 
 Database host ports:
 
@@ -125,7 +127,13 @@ charging-points-interface-backend
 search-points-backend
 reservation-backend
 analytics-billing-backend
+rabbitmq
 ```
+
+RabbitMQ transports durable analytics events from the orchestrator to
+Analytics & Billing. Its management UI is available at
+`http://localhost:15672` using `RABBITMQ_USER` and `RABBITMQ_PASSWORD` from
+`.env`.
 
 Database service names inside `saasplug-net`:
 

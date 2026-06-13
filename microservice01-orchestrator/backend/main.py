@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import queue
-import threading
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -21,6 +19,8 @@ from urllib.request import Request, urlopen
 from fastapi import FastAPI, HTTPException, Header, Query, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from analytics_events import publish_analytics_event
 
 
 # ── Service URLs ──────────────────────────────────────────────
@@ -220,26 +220,8 @@ def emit_analytics_event(provider_id: int, event_type: str,
                          metadata: str | None = None,
                          event_key: str | None = None,
                          event_time: str | None = None) -> None:
-    analytics_event_queue.put({
-        "providerId": provider_id,
-        "eventType": event_type,
-        "eventTime": event_time,
-        "pointId": point_id,
-        "userId": user_id,
-        "metadata": metadata,
-        "eventKey": event_key,
-    })
-
-
-def record_analytics_event(provider_id: int, event_type: str,
-                           point_id: int | None = None,
-                           user_id: int | None = None,
-                           metadata: str | None = None,
-                           event_key: str | None = None,
-                           event_time: str | None = None) -> None:
-    """Persist an analytics event synchronously when later work depends on it."""
     try:
-        call_analytics("POST", "/api/v1/events", {
+        publish_analytics_event({
             "providerId": provider_id,
             "eventType": event_type,
             "eventTime": event_time,
@@ -249,29 +231,7 @@ def record_analytics_event(provider_id: int, event_type: str,
             "eventKey": event_key,
         })
     except Exception as exc:
-        print(f"[orchestrator] Analytics event emit failed: {exc}")
-
-
-analytics_event_queue: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
-
-
-def analytics_event_worker() -> None:
-    while True:
-        event = analytics_event_queue.get()
-        record_analytics_event(
-            event["providerId"],
-            event["eventType"],
-            point_id=event.get("pointId"),
-            user_id=event.get("userId"),
-            metadata=event.get("metadata"),
-            event_key=event.get("eventKey"),
-            event_time=event.get("eventTime"),
-        )
-
-
-@app.on_event("startup")
-def start_analytics_event_worker() -> None:
-    threading.Thread(target=analytics_event_worker, name="analytics-event-worker", daemon=True).start()
+        print(f"[orchestrator] RabbitMQ analytics event publish failed: {exc}")
 
 
 # ── Provider ID lookup ────────────────────────────────────────
@@ -562,8 +522,7 @@ def search_points(
     ev_claims = ev_user_claims_for_analytics(authorization)
     if ev_claims:
         # Track one search event per provider represented in an EV-user result.
-        # Analytics persistence is queued
-        # so the search response does not wait on billing writes.
+        # RabbitMQ delivery keeps the search response from waiting on billing writes.
         seen_provider_ids: set[int] = set()
         for point in (result if isinstance(result, list) else []):
             pname = point.get("provider")
@@ -626,7 +585,7 @@ def create_reservation(req: ReservationRequest, authorization: str = Header(...)
 
     reservation = call_reservation("POST", "/api/v1/reservations", reservation_body)
     if reservation.get("status") == "reserved" and provider_id:
-        record_analytics_event(
+        emit_analytics_event(
             provider_id,
             "RESERVATION",
             point_id=point_id_from_saasplug_id(req.saasPlugId),

@@ -21,6 +21,7 @@ import models
 import schemas
 import services
 from database import engine, get_db
+from rabbitmq_consumer import start_consumer, stop_consumer
 
 # Ensure tables exist (also handled by init.sql in Docker)
 models.Base.metadata.create_all(bind=engine)
@@ -64,14 +65,14 @@ ensure_schema_updates()
 app = FastAPI(title="Analytics and Billing Service", version="1.0.0")
 
 
-def reset_analytics_data_on_startup() -> None:
-    with engine.begin() as connection:
-        connection.execute(text("TRUNCATE analytics_event, provider_invoice, billed_event_key RESTART IDENTITY"))
-
-
 @app.on_event("startup")
-def reset_local_analytics_data() -> None:
-    reset_analytics_data_on_startup()
+def start_analytics_event_consumer() -> None:
+    start_consumer()
+
+
+@app.on_event("shutdown")
+def stop_analytics_event_consumer() -> None:
+    stop_consumer()
 
 
 # ── Health ────────────────────────────────────────────────────

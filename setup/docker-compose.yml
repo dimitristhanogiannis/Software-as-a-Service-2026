@@ -15,6 +15,7 @@ volumes:
   cpi_db_data:
   reservation_db_data:
   analytics_db_data:
+  rabbitmq_data:
 
 services:
 
@@ -44,6 +45,7 @@ services:
       SEARCH_POINTS_SERVICE_URL: http://search-points-backend:8080
       RESERVATION_SERVICE_URL: http://reservation-backend:8080
       ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
       JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
     ports:
       - "8080:8080"
@@ -58,6 +60,8 @@ services:
         condition: service_started
       analytics-billing-backend:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     networks: [ saasplug-net ]
 
   identity-backend:
@@ -133,12 +137,34 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: ${ANALYTICS_DB_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
     ports:
       - "8086:8080"
     depends_on:
       analytics-billing-db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     networks: [ saasplug-net ]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: saasplug-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-saasplug}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-saasplug}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   # --------------------------------------------------------
   # Database containers

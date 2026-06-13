@@ -13,6 +13,12 @@
 - create provider invoice summaries
 - register providers forwarded by the orchestrator during onboarding
 
+Analytics events are consumed from the durable RabbitMQ `analytics.events`
+queue. A message is acknowledged only after its database transaction commits.
+Invalid messages are rejected into `analytics.events.dead`; transient failures
+are delayed and retried up to five times before dead-lettering. Event keys make
+redelivery idempotent.
+
 ## Reads
 
 - analytics events
