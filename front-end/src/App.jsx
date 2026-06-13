@@ -548,14 +548,13 @@ function App() {
     }
   }
 
-  async function loadReservations(statusValue = reservationStatus) {
+  async function loadReservations() {
     if (!session) return;
     setError("");
     try {
       const params = new URLSearchParams();
       if (session.role === "ev_user") params.set("userId", session.userId);
       if (session.role === "provider") params.set("provider", session.username);
-      if (statusValue) params.set("status", statusValue);
       const data = await request(`/api/v1/reservations${params.toString() ? `?${params}` : ""}`, {
         auth: true,
       });
@@ -1423,10 +1422,12 @@ function aggregateReservations(reservations) {
 
 function ReservationsPage({ session, reservations, status, setStatus, onRefresh }) {
   const stats = aggregateReservations(reservations);
+  const filteredReservations = status
+    ? reservations.filter((reservation) => String(reservation.status || "").toLowerCase() === status)
+    : reservations;
 
   function applyStatus(nextStatus) {
     setStatus(nextStatus);
-    onRefresh(nextStatus);
   }
 
   return (
@@ -1441,7 +1442,7 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
             Status
             <select value={status} onChange={(event) => applyStatus(event.target.value)}>
               <option value="">All</option>
-              <option value="reserved">Reserved</option>
+              <option value="reserved">Successful</option>
               <option value="failed">Failed</option>
             </select>
           </label>
@@ -1454,7 +1455,7 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
       <ReservationDashboard stats={stats} session={session} />
 
       <section className="reservations-table-wrap">
-        {reservations.length ? (
+        {filteredReservations.length ? (
           <table className="reservations-table">
             <thead>
               <tr>
@@ -1468,7 +1469,7 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
               </tr>
             </thead>
             <tbody>
-              {reservations.map((reservation) => (
+              {filteredReservations.map((reservation) => (
                 <tr key={reservation.reservationId}>
                   <td>{reservation.reservationId}</td>
                   <td>{reservation.saasPlugId}</td>
@@ -1496,24 +1497,32 @@ function ReservationsPage({ session, reservations, status, setStatus, onRefresh 
 function ReservationDashboard({ stats, session }) {
   const maxDayCount = Math.max(...stats.dailyRows.map((row) => row.count), 1);
   const maxProviderCount = Math.max(...stats.providerRows.map((row) => row.count), 1);
+  const successfulReservations = stats.statusCounts.reserved || 0;
+  const successRate = stats.total ? Math.round((successfulReservations / stats.total) * 100) : 0;
 
   return (
     <section className="dashboard-grid">
       <div className="metric-card">
-        <span>Total</span>
+        <span>Reservation Attempts</span>
         <strong>{stats.total}</strong>
         <small>{reservationScopeLabel(session)}</small>
       </div>
       <div className="metric-card">
-        <span>Reserved</span>
-        <strong>{stats.statusCounts.reserved || 0}</strong>
-        <small>Provider-confirmed reservations</small>
+        <span>{session.role === "ev_user" ? "Successful Reservations" : "Success Rate"}</span>
+        <strong>{session.role === "ev_user" ? successfulReservations : `${successRate}%`}</strong>
+        <small>
+          {session.role === "ev_user"
+            ? "Provider-confirmed reservations"
+            : `${successfulReservations} of ${stats.total} attempts successful`}
+        </small>
       </div>
-      <div className="metric-card">
-        <span>{session.role === "ev_user" ? "Account" : "Users"}</span>
-        <strong>{session.role === "ev_user" ? (stats.total ? 1 : 0) : stats.uniqueUsers}</strong>
-        <small>{session.role === "operator" ? "Distinct EV users" : "In current scope"}</small>
-      </div>
+      {session.role !== "ev_user" ? (
+        <div className="metric-card">
+          <span>Distinct EV Users</span>
+          <strong>{stats.uniqueUsers}</strong>
+          <small>In current scope</small>
+        </div>
+      ) : null}
       <div className="chart-panel wide">
         <div className="panel-row">
           <div className="card-title">
@@ -1542,13 +1551,13 @@ function ReservationDashboard({ stats, session }) {
         <div className="panel-row">
           <div className="card-title">
             <CalendarDays size={18} />
-            <h3>Status Split</h3>
+            <h3>Reservation Outcomes</h3>
           </div>
         </div>
         <div className="status-list">
           {Object.entries(stats.statusCounts).map(([statusName, count]) => (
             <div className="status-row" key={statusName}>
-              <span>{statusName}</span>
+              <span>{statusName === "reserved" ? "successful" : statusName}</span>
               <strong>{count}</strong>
             </div>
           ))}
