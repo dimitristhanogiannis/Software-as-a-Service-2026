@@ -52,12 +52,12 @@ match this backend.
 
 ## Run Locally
 
-Το frontend είναι πλέον μέρος του `docker compose` stack. Ένα μόνο command
-σηκώνει τα πάντα (frontend + backends + databases):
+Το backend και το frontend έχουν ανεξάρτητα Compose files:
 
 ```bash
 cd setup
-docker compose up -d
+docker compose up -d --build
+docker compose -f docker-compose.frontend.yml up -d --build
 ```
 
 Άνοιξε **http://localhost:8081**.
@@ -85,15 +85,39 @@ databases.
 
 ## Docker (standalone)
 
-Δεν χρειάζεται πλέον standalone — το `docker compose up -d` στο `setup/`
-χτίζει και σηκώνει αυτόματα τον `saasplug-frontend` container στο port 8081.
-
-Αν θέλεις standalone για testing:
+Για frontend σε διαφορετικό server, χτίσε το image με το public URL του
+orchestrator:
 
 ```bash
-docker build -t saasplug-frontend front-end
+docker build \
+  --build-arg VITE_ORCHESTRATOR_URL=https://api.example.com \
+  -t saasplug-frontend \
+  front-end
 docker run --rm -p 8081:80 saasplug-frontend
 ```
+
+Το ίδιο setting υποστηρίζεται από το `setup/docker-compose.frontend.yml`.
+Επειδή το `VITE_ORCHESTRATOR_URL` ενσωματώνεται κατά το Vite build, αλλαγή του
+URL απαιτεί rebuild του frontend image.
+
+The setting follows this build-time path:
+
+```text
+setup/.env
+  -> docker-compose.frontend.yml
+  -> Dockerfile ARG/ENV
+  -> Vite build
+  -> compiled browser JavaScript
+```
+
+It must contain a public backend address, not an internal Docker hostname:
+
+```env
+VITE_ORCHESTRATOR_URL=http://backend.example.com:8080
+```
+
+See [`setup/README.md`](../setup/README.md#how-the-frontendbackend-addresses-work)
+for the separate-server deployment explanation.
 
 The orchestrator includes CORS defaults for local/private-network frontend
 origins on any port, so Vite can use `5173`, `5174`, or another free local port.

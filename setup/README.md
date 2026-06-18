@@ -1,8 +1,9 @@
 # saasPlug — Database Setup (PostgreSQL + Docker)
 
-This folder contains the Compose runtime for the saasPlug backend
-topology. It defines **6 backend containers** and **4 isolated database
-containers**.
+This folder contains separate Compose runtimes for the saasPlug backend and
+frontend. `docker-compose.yml` defines **6 backend containers**, RabbitMQ, and
+**4 isolated database containers**. `docker-compose.frontend.yml` defines the
+standalone frontend.
 
 The **Orchestrator**, **Identity**, **Charging Points Interface**,
 **Search Points** and **Reservation** backends build from their respective
@@ -21,6 +22,7 @@ external provider APIs.
 saas26-26/
 ├── setup/
 │   ├── docker-compose.yml
+│   ├── docker-compose.frontend.yml
 │   ├── .env.example
 │   └── .env          local-only, not committed
 ├── microservice01-orchestrator/backend
@@ -30,7 +32,7 @@ saas26-26/
 └── microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql
 ```
 
-## Run everything
+## Run locally
 
 Create the local env file if it does not exist:
 
@@ -45,14 +47,80 @@ Then edit `.env`:
 - Optionally change `JWT_SECRET` (shared by Orchestrator and Identity for JWT signing).
 
 ```bash
-docker compose up -d
+# Backend, databases, and RabbitMQ
+docker compose up -d --build
+
+# Frontend
+docker compose -f docker-compose.frontend.yml up -d --build
+
 docker compose ps
+docker compose -f docker-compose.frontend.yml ps
 ```
 
-A single `docker compose up -d` starts **all services**: the React frontend,
-all six backend containers, and all four database containers.
+The two Compose files are intentionally independent. This mirrors production,
+where the backend and frontend normally run on different servers.
 
 The web UI is available at **http://localhost:8081** once the stack is up.
+
+## How the frontend/backend addresses work
+
+The browser loads the UI from the frontend server and sends API requests
+directly to the backend Orchestrator.
+
+| Variable | Meaning |
+|----------|---------|
+| `VITE_ORCHESTRATOR_URL` | Public URL of the backend, used by the frontend |
+| `CORS_ALLOW_ORIGINS` | Frontend URL that the backend allows |
+| `FRONTEND_PORT` | Port exposed by the frontend server |
+
+`VITE_ORCHESTRATOR_URL` travels from `.env` to Compose, then to Dockerfile
+`ARG`/`ENV`, and finally into the Vite build. Because it is embedded in the
+generated JavaScript, changing it requires rebuilding the frontend.
+
+## Deploy on separate servers
+
+Assume:
+
+```text
+Backend:  http://backend.example.com:8080
+Frontend: http://frontend.example.com:8081
+```
+
+On the backend server, set:
+
+```env
+CORS_ALLOW_ORIGINS=http://frontend.example.com:8081
+```
+
+```bash
+docker compose up -d --build
+```
+
+On the frontend server, set:
+
+```env
+VITE_ORCHESTRATOR_URL=http://backend.example.com:8080
+FRONTEND_PORT=8081
+```
+
+```bash
+docker compose -f docker-compose.frontend.yml up -d --build
+```
+
+Use addresses that users' browsers can reach. Do not use Docker service names
+such as `orchestrator-backend`, because they work only inside Docker.
+
+## When to use `--build`
+
+Use `--build` after code, dependency, Dockerfile, or frontend URL changes:
+
+```bash
+docker compose up -d --build
+docker compose -f docker-compose.frontend.yml up -d --build
+```
+
+Without it, Compose can reuse an existing image. For a simple restart without
+code or configuration changes, `docker compose up -d` is sufficient.
 
 If the CPI database volume already existed before the `provider_config` and
 `cached_point` schema was added, or before `provider_config.api_type` was
@@ -70,7 +138,7 @@ development provider rows left by an earlier stack.
 
 ## Host ports (for debugging from the host machine)
 
-Frontend:
+Frontend (from `docker-compose.frontend.yml`):
 
 | Service | Container name | Host port |
 |---------|----------------|-----------|

@@ -1,0 +1,12 @@
+services:
+  frontend:
+    build:
+      context: ../front-end
+      args:
+        # Public URL of the backend, embedded during the frontend build.
+        VITE_ORCHESTRATOR_URL: ${VITE_ORCHESTRATOR_URL:-http://localhost:8080}
+    container_name: saasplug-frontend
+    restart: unless-stopped
+    ports:
+      # Host port : Nginx container port
+      - "${FRONTEND_PORT:-8081}:80"

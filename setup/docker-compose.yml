@@ -20,18 +20,6 @@ volumes:
 services:
 
   # --------------------------------------------------------
-  # Front-end
-  # --------------------------------------------------------
-  frontend:
-    build:
-      context: ../front-end
-    container_name: saasplug-frontend
-    restart: unless-stopped
-    ports:
-      - "8081:80"
-    networks: [ saasplug-net ]
-
-  # --------------------------------------------------------
   # Backend containers
   # --------------------------------------------------------
   orchestrator-backend:
@@ -47,6 +35,8 @@ services:
       ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
       JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
+      # Frontend address allowed to call the backend from a browser.
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8081}
     ports:
       - "8080:8080"
     depends_on:

@@ -211,6 +211,7 @@ The local runtime setup is kept separate from the service folders:
 ```text
 setup/
 ├── docker-compose.yml
+├── docker-compose.frontend.yml
 ├── .env
 └── README.md
 ```
@@ -220,19 +221,19 @@ setup/
 - 6 backend containers, one for the orchestrator and one for each business
   microservice
 - 4 PostgreSQL containers for the stateful business microservices
+- 1 RabbitMQ container for analytics events
 - 1 shared Docker network, `saasplug-net`
 
-The backend containers are currently topology placeholders because the
-actual backend applications and Dockerfiles have not been implemented yet.
-They should later be replaced with real service images or `build:` blocks.
-The database containers are functional PostgreSQL services and each one
-mounts the `init.sql` file from the backend that owns that database.
+`setup/docker-compose.frontend.yml` defines the independently deployable
+frontend container. The backend services build from their own Dockerfiles.
+Each database mounts the `init.sql` file from the backend that owns it.
 
-Run the local stack:
+Run the local backend and frontend:
 
 ```bash
 cd setup
-docker compose up -d
+docker compose up -d --build
+docker compose -f docker-compose.frontend.yml up -d --build
 ```
 
 Inside `saasplug-net`, backend containers use service names for internal

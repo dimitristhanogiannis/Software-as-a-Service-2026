@@ -37,7 +37,7 @@ Aggregation platform για σημεία φόρτισης EV τρίτων παρ
 saas26-26/
   architecture/             # component/deployment/database diagrams, OpenAPI specs
   front-end/                # React/Vite web application
-  setup/                    # Docker Compose runtime (backends + DBs + frontend)
+  setup/                    # Separate backend and frontend Docker Compose runtimes
   microserviceXX-name/
     backend/                # backend implementation and owned DB init scripts
   testing/                  # e2e smoke tests
@@ -64,10 +64,16 @@ saas26-26/
 ```bash
 cd setup
 cp .env.example .env        # και βάλε το SOFTLAB_API_KEY
-docker compose up -d
+docker compose up -d --build
+docker compose -f docker-compose.frontend.yml up -d --build
 ```
 
-Ένα `docker compose up -d` σηκώνει **τα πάντα**: backends, databases και frontend.
+Το πρώτο command σηκώνει backends, databases και RabbitMQ. Το δεύτερο σηκώνει
+το ανεξάρτητο frontend.
+
+Για αναλυτική εξήγηση των `VITE_ORCHESTRATOR_URL`,
+`CORS_ALLOW_ORIGINS`, `FRONTEND_PORT` και Docker `ARG`/`ENV`, δες το
+[`setup/README.md`](setup/README.md#how-the-frontendbackend-addresses-work).
 
 ### Services & Ports
 
@@ -102,7 +108,8 @@ or `Type 3`) during registration.
 ### E2E Smoke Tests
 
 ```bash
-cd setup && docker compose up -d
+cd setup && docker compose up -d --build
+docker compose -f docker-compose.frontend.yml up -d --build
 cd .. && python testing/e2e_smoke.py
 ```
 
