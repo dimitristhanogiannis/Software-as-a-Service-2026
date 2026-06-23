@@ -1131,7 +1131,7 @@ function PointMap({
   useEffect(() => {
     if (mapRef.current) return;
     mapRef.current = L.map(nodeRef.current, { zoomControl: false }).setView([37.9838, 23.7275], 11);
-    L.control.zoom({ position: "bottomright" }).addTo(mapRef.current);
+    L.control.zoom({ position: "topright" }).addTo(mapRef.current);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(mapRef.current);

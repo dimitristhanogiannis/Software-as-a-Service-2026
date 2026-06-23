@@ -652,6 +652,17 @@ p {
   width: 100%;
 }
 
+@media (min-width: 1181px) {
+  .map-wrap {
+    height: max(450px, calc(100dvh - 260px));
+    min-height: 0;
+  }
+
+  .map {
+    height: 100%;
+  }
+}
+
 .map-legend {
   position: absolute;
   right: 12px;
