@@ -79,19 +79,13 @@ docker compose -f docker-compose.frontend.yml up -d --build
 
 | Container | Περιγραφή | Host Port |
 |-----------|-----------|-----------|
-| `saasplug-frontend` | React web UI | **8081** |
-| `saasplug-orchestrator-backend` | Public API gateway | **8080** |
-| `saasplug-identity-backend` | Identity service | 8082 |
-| `saasplug-cpi-backend` | Charging Points Interface | 8083 |
-| `saasplug-search-backend` | Search Points | 8084 |
-| `saasplug-reservation-backend` | Reservation service | 8085 |
-| `saasplug-analytics-billing-backend` | Analytics & Billing | 8086 |
-| `saasplug-identity-db` | PostgreSQL (identity) | 5433 |
-| `saasplug-cpi-db` | PostgreSQL (CPI) | 5434 |
-| `saasplug-reservation-db` | PostgreSQL (reservations) | 5436 |
-| `saasplug-analytics-db` | PostgreSQL (analytics) | 5437 |
-
-Άνοιξε το UI στο **http://localhost:8081**.
+| `saasplug-frontend` | React web UI | **3326** |
+| `saasplug-orchestrator-backend` | Public API gateway | **4426** |
+| `saasplug-identity-backend` | Identity service | 5526 |
+| `saasplug-cpi-backend` | Charging Points Interface | 6626 |
+| `saasplug-search-backend` | Search Points | 7726 |
+| `saasplug-reservation-backend` | Reservation service | 8826 |
+| `saasplug-analytics-billing-backend` | Analytics & Billing | 9926 |
 
 ### Development seed accounts
 
@@ -110,7 +104,7 @@ or `Type 3`) during registration.
 ```bash
 cd setup && docker compose up -d --build
 docker compose -f docker-compose.frontend.yml up -d --build
-cd .. && python testing/e2e_smoke.py
+cd .. && python testing/e2e_smoke.py --orchestrator-url http://localhost:4426
 ```
 
 ## Σημείωση για ξεχωριστή DB στα Analytics

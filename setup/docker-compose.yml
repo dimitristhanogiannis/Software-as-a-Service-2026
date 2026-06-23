@@ -38,7 +38,7 @@ services:
       # Frontend address allowed to call the backend from a browser.
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8081}
     ports:
-      - "8080:8080"
+      - "4426:8080"
     depends_on:
       identity-backend:
         condition: service_started
@@ -63,7 +63,7 @@ services:
       DATABASE_URL: ${IDENTITY_DB_URL}
       JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
     ports:
-      - "8082:8080"
+      - "5526:8080"
     depends_on:
       identity-db:
         condition: service_healthy
@@ -84,7 +84,7 @@ services:
       CACHE_TTL_SECONDS: ${CPI_CACHE_TTL_SECONDS:-60}
       POINT_DETAIL_CACHE_TTL_SECONDS: ${CPI_POINT_DETAIL_CACHE_TTL_SECONDS:-3}
     ports:
-      - "8083:8080"
+      - "6626:8080"
     depends_on:
       charging-points-interface-db:
         condition: service_healthy
@@ -101,7 +101,7 @@ services:
     environment:
       PORT: 8080
     ports:
-      - "8084:8080"
+      - "7726:8080"
     networks: [ saasplug-net ]
 
   reservation-backend:
@@ -114,7 +114,7 @@ services:
       DATABASE_URL: ${RESERVATION_DB_URL}
       RESERVATION_FEE_EUR: ${RESERVATION_FEE_EUR:-0.00}
     ports:
-      - "8085:8080"
+      - "8826:8080"
     depends_on:
       reservation-db:
         condition: service_healthy
@@ -129,7 +129,7 @@ services:
       DATABASE_URL: ${ANALYTICS_DB_URL}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
     ports:
-      - "8086:8080"
+      - "9926:8080"
     depends_on:
       analytics-billing-db:
         condition: service_healthy
@@ -144,9 +144,6 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-saasplug}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-saasplug}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     networks: [ saasplug-net ]
@@ -171,8 +168,6 @@ services:
       POSTGRES_DB: identity_db
       POSTGRES_USER: identity_user
       POSTGRES_PASSWORD: identity_pass
-    ports:
-      - "5433:5432"
     volumes:
       - identity_db_data:/var/lib/postgresql/data
       - ../microservice02-identity/backend/database/identity-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -194,8 +189,6 @@ services:
       POSTGRES_DB: charging_points_interface_db
       POSTGRES_USER: cpi_user
       POSTGRES_PASSWORD: cpi_pass
-    ports:
-      - "5434:5432"
     volumes:
       - cpi_db_data:/var/lib/postgresql/data
       - ../microservice03-charging-points-interface/backend/database/charging-points-interface-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -217,8 +210,6 @@ services:
       POSTGRES_DB: reservation_db
       POSTGRES_USER: reservation_user
       POSTGRES_PASSWORD: reservation_pass
-    ports:
-      - "5436:5432"
     volumes:
       - reservation_db_data:/var/lib/postgresql/data
       - ../microservice05-reservation/backend/database/reservation-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -240,8 +231,6 @@ services:
       POSTGRES_DB: analytics_billing_db
       POSTGRES_USER: analytics_user
       POSTGRES_PASSWORD: analytics_pass
-    ports:
-      - "5437:5432"
     volumes:
       - analytics_db_data:/var/lib/postgresql/data
       - ../microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro

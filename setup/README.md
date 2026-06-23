@@ -60,7 +60,7 @@ docker compose -f docker-compose.frontend.yml ps
 The two Compose files are intentionally independent. This mirrors production,
 where the backend and frontend normally run on different servers.
 
-The web UI is available at **http://localhost:8081** once the stack is up.
+The web UI is available at **http://localhost:3326** once the stack is up.
 
 ## How the frontend/backend addresses work
 
@@ -142,41 +142,30 @@ Frontend (from `docker-compose.frontend.yml`):
 
 | Service | Container name | Host port |
 |---------|----------------|-----------|
-| React Web UI | saasplug-frontend | **8081** |
+| React Web UI | saasplug-frontend | **3326** |
 
 Backend host ports:
 
 | Backend | Container name | Host port |
 |---------|----------------|-----------|
-| Orchestrator | saasplug-orchestrator-backend | 8080 |
-| Identity | saasplug-identity-backend | 8082 |
-| Charging Points Interface | saasplug-cpi-backend | 8083 |
-| Search Points | saasplug-search-backend | 8084 |
-| Reservation | saasplug-reservation-backend | 8085 |
-| Analytics & Billing | saasplug-analytics-billing-backend | 8086 |
-| RabbitMQ AMQP | saasplug-rabbitmq | 5672 |
-| RabbitMQ management UI | saasplug-rabbitmq | 15672 |
-
-Database host ports:
-
-| Microservice DB              | Container name              | Host port |
-|------------------------------|-----------------------------|-----------|
-| Identity                     | saasplug-identity-db        | 5433      |
-| Charging Points Interface    | saasplug-cpi-db             | 5434      |
-| Reservation                  | saasplug-reservation-db     | 5436      |
-| Analytics & Billing          | saasplug-analytics-db       | 5437      |
+| Orchestrator | saasplug-orchestrator-backend | 4426 |
+| Identity | saasplug-identity-backend | 5526 |
+| Charging Points Interface | saasplug-cpi-backend | 6626 |
+| Search Points | saasplug-search-backend | 7726 |
+| Reservation | saasplug-reservation-backend | 8826 |
+| Analytics & Billing | saasplug-analytics-billing-backend | 9926 |
 
 Inside the `saasplug-net` docker network every DB listens on the
 **standard PostgreSQL port 5432**, exactly as drawn in your deployment
-diagram (TCP 5432).
+diagram (TCP 5432). Database and RabbitMQ ports are not published to the host.
 
-## Connect with psql (from host)
+## Connect with psql
 
 ```bash
-psql -h localhost -p 5433 -U identity_user -d identity_db
-psql -h localhost -p 5434 -U cpi_user      -d charging_points_interface_db
-psql -h localhost -p 5436 -U reservation_user -d reservation_db
-psql -h localhost -p 5437 -U analytics_user -d analytics_billing_db
+docker compose exec identity-db psql -U identity_user -d identity_db
+docker compose exec charging-points-interface-db psql -U cpi_user -d charging_points_interface_db
+docker compose exec reservation-db psql -U reservation_user -d reservation_db
+docker compose exec analytics-billing-db psql -U analytics_user -d analytics_billing_db
 ```
 
 ## Connection strings for the backends
@@ -199,9 +188,7 @@ rabbitmq
 ```
 
 RabbitMQ transports durable analytics events from the orchestrator to
-Analytics & Billing. Its management UI is available at
-`http://localhost:15672` using `RABBITMQ_USER` and `RABBITMQ_PASSWORD` from
-`.env`.
+Analytics & Billing. Its ports are available only inside the Docker network.
 
 Database service names inside `saasplug-net`:
 
