@@ -748,6 +748,21 @@ p {
   text-align: center;
 }
 
+.point-details-loading svg {
+  color: var(--accent);
+  animation: point-details-spin 0.8s linear infinite;
+}
+
+.point-details-unavailable svg {
+  color: var(--warning);
+}
+
+@keyframes point-details-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .detail-head,
 .panel-row {
   justify-content: space-between;
@@ -1017,23 +1032,34 @@ p {
 
 .toast-stack {
   position: fixed;
+  left: 16px;
   right: 16px;
   bottom: 16px;
   z-index: 1000;
   display: grid;
+  justify-items: end;
   gap: 8px;
-  max-width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
 }
 
 .toast {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
+  width: min(420px, 100%);
+  min-width: 0;
   padding: 10px 12px;
   border-radius: 8px;
   color: #ffffff;
   box-shadow: 0 12px 24px rgba(15, 23, 42, 0.16);
+}
+
+.toast span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .toast-close {

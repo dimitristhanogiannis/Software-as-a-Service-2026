@@ -12,6 +12,7 @@ import {
   Download,
   Filter,
   LocateFixed,
+  LoaderCircle,
   LogIn,
   LogOut,
   MapPin,
@@ -40,7 +41,7 @@ const providerApiTypeOptions = [
 const statusOptions = ["AVAILABLE", "RESERVED", "UNKNOWN"];
 const DEFAULT_HOLD_MINUTES = 60;
 const MIN_HOLD_MINUTES = 1;
-const POINT_SELECTION_DEBOUNCE_MS = 700;
+const POINT_SELECTION_DEBOUNCE_MS = 800;
 
 const palette = {
   AVAILABLE: "#22c55e",
@@ -191,6 +192,15 @@ function normalizeError(error) {
   return "Request failed";
 }
 
+function hasUpstreamStatus(value, status) {
+  if (!value || typeof value !== "object") return false;
+  if (Number(value.upstreamStatus) === status) return true;
+  return Object.values(value).some((nested) => hasUpstreamStatus(nested, status));
+}
+
+const POINT_RATE_LIMIT_MESSAGE =
+  "Live point information is temporarily unavailable. Please try again shortly.";
+
 function statusColor(status) {
   return palette[String(status || "").toUpperCase()] || palette.UNKNOWN;
 }
@@ -256,6 +266,8 @@ function App() {
   const [points, setPoints] = useState([]);
   const [providers, setProviders] = useState([]);
   const [selectedPoint, setSelectedPoint] = useState(null);
+  const [pointDetailsLoading, setPointDetailsLoading] = useState(false);
+  const [pointDetailsError, setPointDetailsError] = useState("");
   const [reservations, setReservations] = useState([]);
   const [reservedReservations, setReservedReservations] = useState([]);
   const [reservationStatus, setReservationStatus] = useState("");
@@ -273,6 +285,8 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const pointSelectionVersionRef = useRef(0);
+  const pendingPointIdRef = useRef(null);
 
   const authHeaders = useMemo(() => {
     if (!session?.token) return {};
@@ -312,7 +326,12 @@ function App() {
     });
     const text = await response.text();
     const body = text ? JSON.parse(text) : null;
-    if (!response.ok) throw new Error(normalizeError(body));
+    if (!response.ok) {
+      const requestError = new Error(normalizeError(body));
+      requestError.status = response.status;
+      requestError.rateLimited = response.status === 429 || hasUpstreamStatus(body, 429);
+      throw requestError;
+    }
     return body;
   }
 
@@ -415,8 +434,12 @@ function App() {
   }
 
   function logout() {
+    pointSelectionVersionRef.current += 1;
+    pendingPointIdRef.current = null;
     setSession(null);
     setSelectedPoint(null);
+    setPointDetailsLoading(false);
+    setPointDetailsError("");
     setReservations([]);
     setReservedReservations([]);
     setAnalytics(null);
@@ -487,18 +510,47 @@ function App() {
   }
 
   async function loadPointDetails(saasPlugId, trackClick = true) {
+    const selectionVersion = pointSelectionVersionRef.current;
+    if (trackClick) setPointDetailsLoading(true);
+    if (trackClick) setPointDetailsError("");
     setError("");
     try {
       const data = await request(
         `/api/v1/points/${encodeURIComponent(saasPlugId)}${trackClick ? "" : "?trackClick=false"}`,
         { auth: trackClick && session?.role === "ev_user" },
       );
+      if (
+        selectionVersion !== pointSelectionVersionRef.current ||
+        (pendingPointIdRef.current && pendingPointIdRef.current !== saasPlugId)
+      ) {
+        return null;
+      }
       setSelectedPoint(data);
+      setPointDetailsError("");
       return data;
     } catch (err) {
-      setError(err.message);
+      if (selectionVersion === pointSelectionVersionRef.current) {
+        if (trackClick && err.rateLimited) {
+          setPointDetailsError(POINT_RATE_LIMIT_MESSAGE);
+        } else {
+          setError(err.rateLimited ? POINT_RATE_LIMIT_MESSAGE : err.message);
+        }
+      }
       return null;
+    } finally {
+      if (trackClick && selectionVersion === pointSelectionVersionRef.current) {
+        setPointDetailsLoading(false);
+      }
     }
+  }
+
+  function startPointSelection(saasPlugId) {
+    pointSelectionVersionRef.current += 1;
+    pendingPointIdRef.current = saasPlugId;
+    setSelectedPoint(null);
+    setPointDetailsLoading(true);
+    setPointDetailsError("");
+    setError("");
   }
 
   async function refreshPointAfterReservationChange(saasPlugId) {
@@ -953,6 +1005,7 @@ function App() {
                   providerColors={providerColors}
                   userLocation={userLocation}
                   radiusKm={filters.radiusKm}
+                  onSelectionStart={startPointSelection}
                   onSelect={loadPointDetails}
                 />
               </section>
@@ -962,6 +1015,8 @@ function App() {
                 <PointDetails
                   session={session}
                   point={selectedPoint}
+                  loading={pointDetailsLoading}
+                  error={pointDetailsError}
                   reservationDuration={reservationDuration}
                   reservationDurationError={reservationDurationError(reservationDuration)}
                   onReservationDurationChange={setReservationDuration}
@@ -1109,6 +1164,7 @@ function PointMap({
   providerColors,
   userLocation,
   radiusKm,
+  onSelectionStart,
   onSelect,
 }) {
   const mapRef = useRef(null);
@@ -1159,6 +1215,7 @@ function PointMap({
       marker.bindPopup(`<strong>${point.saasPlugId}</strong><br>${point.provider} · ${point.status}`);
       marker.on("click", () => {
         window.clearTimeout(pointSelectionTimerRef.current);
+        onSelectionStart(point.saasPlugId);
         pointSelectionTimerRef.current = window.setTimeout(
           () => onSelectRef.current(point.saasPlugId),
           POINT_SELECTION_DEBOUNCE_MS,
@@ -1250,11 +1307,33 @@ function reserveBlockReason(point, session) {
 function PointDetails({
   session,
   point,
+  loading,
+  error,
   reservationDuration,
   reservationDurationError,
   onReservationDurationChange,
   onReserve,
 }) {
+  if (loading) {
+    return (
+      <section className="panel empty point-details-loading" aria-live="polite" aria-busy="true">
+        <LoaderCircle size={28} />
+        <h3>Loading point details</h3>
+        <p>Please wait while the latest information is fetched.</p>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="panel empty point-details-unavailable" role="status">
+        <MapPin size={28} />
+        <h3>Live information unavailable</h3>
+        <p>{error}</p>
+      </section>
+    );
+  }
+
   if (!point) {
     return (
       <section className="panel empty">
