@@ -106,9 +106,3 @@ cd setup && docker compose up -d --build
 docker compose -f docker-compose.frontend.yml up -d --build
 cd .. && python testing/e2e_smoke.py --orchestrator-url http://localhost:4426
 ```
-
-## Σημείωση για ξεχωριστή DB στα Analytics
-
-Η `analytics-billing-db` χρησιμοποιείται μόνο για `append-only events`, analytics snapshots και invoice summaries.
-
-Δεν είναι η authoritative πηγή για: reservations, invoices και provider registration — αυτά μένουν στα transactional schemas των αντίστοιχων services.
