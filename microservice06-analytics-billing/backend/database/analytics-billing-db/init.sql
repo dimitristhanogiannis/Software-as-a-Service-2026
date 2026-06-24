@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS billed_event_key (
 );
 
 CREATE TABLE IF NOT EXISTS provider_invoice (
-    analytics_id        SERIAL PRIMARY KEY,
+    invoice_id          SERIAL PRIMARY KEY,
     provider_id         INTEGER NOT NULL
                         REFERENCES provider(provider_id) ON DELETE CASCADE,
     period_start_date   DATE NOT NULL,

@@ -873,7 +873,7 @@ def test_invoice_generation(
         timeout=timeout,
     )
     assert_true(isinstance(invoice, dict), "invoice generate did not return a dict")
-    assert_true("analyticsId" in invoice, "invoice missing analyticsId")
+    assert_true("invoiceId" in invoice, "invoice missing invoiceId")
     assert_true("totalAmount" in invoice, "invoice missing totalAmount")
     assert_true("searchesCount" in invoice, "invoice missing searchesCount")
     assert_true("reservationsCount" in invoice, "invoice missing reservationsCount")
@@ -882,7 +882,7 @@ def test_invoice_generation(
         f"invoice providerId mismatch: expected {provider_id}, got {invoice.get('providerId')}",
     )
     print(
-        f"[ok] invoice generated analyticsId={invoice['analyticsId']} "
+        f"[ok] invoice generated invoiceId={invoice['invoiceId']} "
         f"period={start}..{end} "
         f"totalAmount={invoice['totalAmount']}"
     )
@@ -911,8 +911,8 @@ def test_invoice_retrieval(
     print(f"[ok] list invoices for providerId={provider_id}: {len(invoices)} invoice(s)")
 
     # -- Get single invoice by ID --------------------------------------------
-    if invoice and invoice.get("analyticsId"):
-        invoice_id = invoice["analyticsId"]
+    if invoice and invoice.get("invoiceId"):
+        invoice_id = invoice["invoiceId"]
         single = orchestrator_request(
             base_url,
             "GET",
@@ -922,10 +922,10 @@ def test_invoice_retrieval(
         )
         assert_true(isinstance(single, dict), "get invoice did not return a dict")
         assert_true(
-            single.get("analyticsId") == invoice_id,
-            f"invoice ID mismatch: expected {invoice_id}, got {single.get('analyticsId')}",
+            single.get("invoiceId") == invoice_id,
+            f"invoice ID mismatch: expected {invoice_id}, got {single.get('invoiceId')}",
         )
-        print(f"[ok] get invoice analyticsId={invoice_id}")
+        print(f"[ok] get invoice invoiceId={invoice_id}")
 
 
 def parse_args() -> argparse.Namespace:

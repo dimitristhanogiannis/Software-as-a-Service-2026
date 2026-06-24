@@ -32,6 +32,21 @@ def ensure_schema_updates() -> None:
         "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS cost NUMERIC(12,2) DEFAULT 0",
         "ALTER TABLE analytics_event ADD COLUMN IF NOT EXISTS event_key VARCHAR(255)",
         """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'provider_invoice' AND column_name = 'analytics_id'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'provider_invoice' AND column_name = 'invoice_id'
+            ) THEN
+                ALTER TABLE provider_invoice RENAME COLUMN analytics_id TO invoice_id;
+            END IF;
+        END $$;
+        """,
+        """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_ev_event_key_unique
         ON analytics_event(event_key)
         WHERE event_key IS NOT NULL

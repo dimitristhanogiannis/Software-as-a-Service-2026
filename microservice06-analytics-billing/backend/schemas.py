@@ -56,7 +56,7 @@ class GlobalAnalyticsResponse(BaseModel):
 
 
 class InvoiceResponse(BaseModel):
-    analyticsId: int
+    invoiceId: int
     providerId: int
     providerName: Optional[str] = None
     periodStartDate: date

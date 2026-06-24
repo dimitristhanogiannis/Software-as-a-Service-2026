@@ -30,7 +30,7 @@ class AnalyticsEvent(Base):
 class ProviderInvoice(Base):
     __tablename__ = "provider_invoice"
 
-    analytics_id = Column(Integer, primary_key=True, index=True)
+    invoice_id = Column(Integer, primary_key=True, index=True)
     provider_id = Column(Integer, ForeignKey("provider.provider_id", ondelete="CASCADE"), nullable=False)
     period_start_date = Column(Date, nullable=False)
     period_end_date = Column(Date, nullable=False)

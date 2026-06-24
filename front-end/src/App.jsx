@@ -681,7 +681,7 @@ function App() {
           periodEndDate: invoiceForm.periodEndDate,
         }),
       });
-      setMessage(`Invoice ${invoice.analyticsId} generated`);
+      setMessage(`Invoice ${invoice.invoiceId} generated`);
       await loadAnalytics();
     } catch (err) {
       setError(err.message);
@@ -1759,7 +1759,7 @@ function escapeHtml(value) {
 function exportInvoicePdf(invoice) {
   const popup = window.open("", "_blank", "width=840,height=1100");
   if (!popup) return;
-  const title = `saasPlug invoice ${invoice.analyticsId}`;
+  const title = `saasPlug invoice ${invoice.invoiceId}`;
   popup.document.write(`
     <!doctype html>
     <html>
@@ -1783,7 +1783,7 @@ function exportInvoicePdf(invoice) {
         <button onclick="window.print()">Save as PDF</button>
         <div class="head">
           <div>
-            <h1>saasPlug Invoice #${escapeHtml(invoice.analyticsId)}</h1>
+            <h1>saasPlug Invoice #${escapeHtml(invoice.invoiceId)}</h1>
             <div class="muted">${escapeHtml(invoice.providerName || `Provider ${invoice.providerId}`)}</div>
           </div>
           <div>
@@ -1922,10 +1922,10 @@ function AnalyticsPage({
       <section className="invoice-list">
         {invoices.length ? (
           invoices.map((invoice) => (
-            <article className="invoice-card" key={invoice.analyticsId}>
+            <article className="invoice-card" key={invoice.invoiceId}>
               <div className="invoice-card-head">
                 <div>
-                  <h3>Invoice #{invoice.analyticsId}</h3>
+                  <h3>Invoice #{invoice.invoiceId}</h3>
                   <p>
                     {invoice.providerName || `Provider ${invoice.providerId}`} · {invoice.periodStartDate} to{" "}
                     {invoice.periodEndDate}

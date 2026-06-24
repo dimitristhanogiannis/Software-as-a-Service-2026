@@ -38,7 +38,7 @@ def invoice_to_response(
     vat_rate = invoice.vat_rate or Decimal("0.24")
     vat_amount = invoice.vat_amount or Decimal("0.00")
     return schemas.InvoiceResponse(
-        analyticsId=invoice.analytics_id,
+        invoiceId=invoice.invoice_id,
         providerId=invoice.provider_id,
         providerName=provider_name,
         periodStartDate=invoice.period_start_date,
@@ -231,7 +231,7 @@ def get_invoice_by_id(
 ) -> models.ProviderInvoice | None:
     return (
         db.query(models.ProviderInvoice)
-        .filter(models.ProviderInvoice.analytics_id == invoice_id)
+        .filter(models.ProviderInvoice.invoice_id == invoice_id)
         .first()
     )
 
@@ -341,7 +341,7 @@ def create_invoice_from_events(
     db.flush()
     for event in events:
         if event.event_key:
-            db.add(models.BilledEventKey(event_key=event.event_key, invoice_id=invoice.analytics_id))
+            db.add(models.BilledEventKey(event_key=event.event_key, invoice_id=invoice.invoice_id))
         db.delete(event)
     db.commit()
     db.refresh(invoice)
