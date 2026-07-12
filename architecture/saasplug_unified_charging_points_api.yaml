@@ -1,0 +1,172 @@
+openapi: 3.1.0
+info:
+  title: saasPlug Unified Charging Points API
+  version: 1.0.0
+  description: >
+    Internal API that aggregates and normalizes charging point data from
+    redPlug, greenPlug and bluePlug. This API is exposed by
+    microservice03-charging-points-interface and consumed by Search and
+    Reservation.
+servers:
+  - url: http://localhost:8083/api/v1
+    description: Local host URL for direct CPI testing
+  - url: http://internal-charging-interface:8080/api/v1
+    description: Internal Docker network URL
+  - url: http://charging-points-interface-backend:8080/api/v1
+    description: Docker Compose service URL
+paths:
+  /points:
+    get:
+      summary: List all charging points
+      description: Returns a unified list of charging points from all active providers.
+      operationId: getUnifiedPoints
+      parameters:
+        - name: provider
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [redPlug, greenPlug, bluePlug]
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [AVAILABLE, RESERVED, UNKNOWN]
+      responses:
+        "200":
+          description: Successful retrieval of charging points
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UnifiedPoint"
+  /points/{saasPlugId}:
+    get:
+      summary: Get charging point details
+      description: Retrieves a charging point using its unified ID, for example greenPlug-45.
+      operationId: getUnifiedPointById
+      parameters:
+        - name: saasPlugId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful retrieval of the charging point
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnifiedPoint"
+        "404":
+          description: Charging point not found
+  /points/{saasPlugId}/reserve:
+    post:
+      summary: Reserve a charging point
+      description: Routes the reservation request to the correct provider API and normalizes the response.
+      operationId: reserveUnifiedPoint
+      parameters:
+        - name: saasPlugId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durationMinutes]
+              properties:
+                durationMinutes:
+                  type: integer
+                  minimum: 1
+                  default: 60
+      responses:
+        "200":
+          description: Successful reservation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnifiedReservationResponse"
+        "400":
+          description: Reservation failed
+        "404":
+          description: Charging point not found
+components:
+  schemas:
+    UnifiedPoint:
+      type: object
+      required:
+        - saasPlugId
+        - originalId
+        - provider
+        - status
+        - capacity
+        - longitude
+        - latitude
+      properties:
+        saasPlugId:
+          type: string
+          description: Globally unique ID inside saasPlug, format {provider}-{originalId}
+        originalId:
+          type: integer
+          description: Raw provider point ID
+        provider:
+          type: string
+          enum: [redPlug, greenPlug, bluePlug]
+        status:
+          type: string
+          enum: [AVAILABLE, RESERVED, UNKNOWN]
+        pricePerKwh:
+          type: number
+          nullable: true
+        capacity:
+          type: integer
+        longitude:
+          type: number
+        latitude:
+          type: number
+        connectorType:
+          type: string
+          nullable: true
+        locationName:
+          type: string
+          nullable: true
+        address:
+          type: string
+          nullable: true
+        reservationEndTime:
+          type: string
+          format: date-time
+          nullable: true
+    UnifiedReservationResponse:
+      type: object
+      required:
+        - saasPlugId
+        - status
+        - reservationEndTime
+      properties:
+        saasPlugId:
+          type: string
+        status:
+          type: string
+          enum: [AVAILABLE, RESERVED, UNKNOWN]
+        reservationEndTime:
+          type: string
+          format: date-time
+        pricePerKwh:
+          type: number
+          nullable: true
+        longitude:
+          type: number
+          nullable: true
+        latitude:
+          type: number
+          nullable: true
+        costIncurred:
+          type: number
+          nullable: true

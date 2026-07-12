@@ -1,0 +1,154 @@
+openapi: 3.1.0
+info:
+  title: redPlug API
+  version: 1.0.0
+  description: Provider-specific API contract for redPlug.
+servers:
+  - url: https://davinci.softlab.ntua.gr/saas26/redPlug/api
+paths:
+  /points:
+    get:
+      tags: [redPlug]
+      summary: List points
+      description: List all redPlug charging points.
+      parameters:
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RedPoint"
+  /point/{pointid}:
+    get:
+      tags: [redPlug]
+      summary: Get point details
+      description: Get one redPlug charging point by pointid.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RedPoint"
+  /reserve/{pointid}:
+    post:
+      tags: [redPlug]
+      summary: Reserve point
+      description: Reserve a redPlug point with default duration.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RedReserveResponse"
+  /reserve/{pointid}/{minutes}:
+    post:
+      tags: [redPlug]
+      summary: Reserve point with duration
+      description: Reserve a redPlug point for a requested duration in minutes.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: minutes
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RedReserveResponse"
+components:
+  schemas:
+    RedPoint:
+      type: object
+      required: [pointid, providerName, status, cap, long, lat]
+      properties:
+        pointid:
+          type: integer
+        providerName:
+          type: string
+          const: redPlug
+        status:
+          type: string
+        reservationendtime:
+          type:
+            - string
+            - "null"
+        cap:
+          type: integer
+        connector:
+          type:
+            - string
+            - "null"
+        locationName:
+          type:
+            - string
+            - "null"
+        address:
+          type:
+            - string
+            - "null"
+        long:
+          type: number
+        lat:
+          type: number
+    RedReserveResponse:
+      type: object
+      required: [pointid, providerName, status, reservationendtime, long, lat]
+      properties:
+        pointid:
+          type: integer
+        providerName:
+          type: string
+          const: redPlug
+        status:
+          type: string
+        reservationendtime:
+          type: string
+        long:
+          type: number
+        lat:
+          type: number

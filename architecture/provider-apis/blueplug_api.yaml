@@ -1,0 +1,138 @@
+openapi: 3.1.0
+info:
+  title: bluePlug API
+  version: 1.0.0
+  description: Provider-specific API contract for bluePlug.
+servers:
+  - url: https://davinci.softlab.ntua.gr/saas26/bluePlug/api
+paths:
+  /locations:
+    get:
+      tags: [bluePlug]
+      summary: List locations
+      description: List all bluePlug charging locations.
+      parameters:
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BluePoint"
+  /location/{pointid}/status:
+    get:
+      tags: [bluePlug]
+      summary: Get location status
+      description: Get status for one bluePlug charger by pointid.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BluePoint"
+  /location/{pointid}/hold:
+    post:
+      tags: [bluePlug]
+      summary: Hold charger
+      description: Reserve a bluePlug charger using a query parameter for minutes.
+      parameters:
+        - name: pointid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: minutes
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 60
+        - name: authorization
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlueReserveResponse"
+components:
+  schemas:
+    BluePoint:
+      type: object
+      required: [chargerId, providerName, currentStatus, cap, geo]
+      properties:
+        chargerId:
+          type: integer
+        providerName:
+          type: string
+          const: bluePlug
+        currentStatus:
+          type: string
+        reservationEnd:
+          type:
+            - string
+            - "null"
+        pricePerKwh:
+          type: number
+          default: 0.59
+        cap:
+          type: integer
+        connector:
+          type:
+            - string
+            - "null"
+        locationName:
+          type:
+            - string
+            - "null"
+        address:
+          type:
+            - string
+            - "null"
+        geo:
+          type: array
+          items:
+            type: number
+    BlueReserveResponse:
+      type: object
+      required: [chargerId, providerName, currentStatus, reservationEnd, pricePerKwh, geo]
+      properties:
+        chargerId:
+          type: integer
+        providerName:
+          type: string
+          const: bluePlug
+        currentStatus:
+          type: string
+        reservationEnd:
+          type: string
+        pricePerKwh:
+          type: number
+        geo:
+          type: array
+          items:
+            type: number

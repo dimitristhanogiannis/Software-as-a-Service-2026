@@ -1,0 +1,242 @@
+# ============================================================
+# saasPlug local runtime scaffold.
+# Backend containers and database containers share the internal
+# docker network "saasplug-net". Database host ports are exposed for
+# debugging. Inside the network every DB listens on 5432.
+# Some later backend services are still lightweight placeholders until their
+# real applications and Dockerfiles are added.
+# ============================================================
+networks:
+  saasplug-net:
+    driver: bridge
+
+volumes:
+  identity_db_data:
+  cpi_db_data:
+  reservation_db_data:
+  analytics_db_data:
+  rabbitmq_data:
+
+services:
+
+  # --------------------------------------------------------
+  # Backend containers
+  # --------------------------------------------------------
+  orchestrator-backend:
+    build:
+      context: ../microservice01-orchestrator/backend
+    container_name: saasplug-orchestrator-backend
+    restart: unless-stopped
+    environment:
+      IDENTITY_SERVICE_URL: http://identity-backend:8080
+      CHARGING_POINTS_INTERFACE_SERVICE_URL: http://charging-points-interface-backend:8080
+      SEARCH_POINTS_SERVICE_URL: http://search-points-backend:8080
+      RESERVATION_SERVICE_URL: http://reservation-backend:8080
+      ANALYTICS_BILLING_SERVICE_URL: http://analytics-billing-backend:8080
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
+      JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
+      # Frontend address allowed to call the backend from a browser.
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8081}
+    ports:
+      - "4426:8080"
+    depends_on:
+      identity-backend:
+        condition: service_started
+      charging-points-interface-backend:
+        condition: service_started
+      search-points-backend:
+        condition: service_started
+      reservation-backend:
+        condition: service_started
+      analytics-billing-backend:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks: [ saasplug-net ]
+
+  identity-backend:
+    build:
+      context: ../microservice02-identity/backend
+    container_name: saasplug-identity-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${IDENTITY_DB_URL}
+      JWT_SECRET: ${JWT_SECRET:-saasplug-dev-secret-change-in-production}
+    ports:
+      - "5526:8080"
+    depends_on:
+      identity-db:
+        condition: service_healthy
+    networks: [ saasplug-net ]
+
+  charging-points-interface-backend:
+    build:
+      context: ../microservice03-charging-points-interface/backend
+    container_name: saasplug-cpi-backend
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      DATABASE_URL: ${CPI_DB_URL}
+      REDPLUG_API_URL: ${REDPLUG_API_URL}
+      GREENPLUG_API_URL: ${GREENPLUG_API_URL}
+      BLUEPLUG_API_URL: ${BLUEPLUG_API_URL}
+      SOFTLAB_API_KEY: ${SOFTLAB_API_KEY}
+      CACHE_TTL_SECONDS: ${CPI_CACHE_TTL_SECONDS:-60}
+      POINT_DETAIL_CACHE_TTL_SECONDS: ${CPI_POINT_DETAIL_CACHE_TTL_SECONDS:-3}
+    ports:
+      - "6626:8080"
+    depends_on:
+      charging-points-interface-db:
+        condition: service_healthy
+    networks:
+      saasplug-net:
+        aliases:
+          - internal-charging-interface
+
+  search-points-backend:
+    build:
+      context: ../microservice04-search-points/backend
+    container_name: saasplug-search-backend
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+    ports:
+      - "7726:8080"
+    networks: [ saasplug-net ]
+
+  reservation-backend:
+    build:
+      context: ../microservice05-reservation/backend
+    container_name: saasplug-reservation-backend
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      DATABASE_URL: ${RESERVATION_DB_URL}
+      RESERVATION_FEE_EUR: ${RESERVATION_FEE_EUR:-0.00}
+    ports:
+      - "8826:8080"
+    depends_on:
+      reservation-db:
+        condition: service_healthy
+    networks: [ saasplug-net ]
+
+  analytics-billing-backend:
+    build:
+      context: ../microservice06-analytics-billing/backend
+    container_name: saasplug-analytics-billing-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${ANALYTICS_DB_URL}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://saasplug:saasplug@rabbitmq:5672/%2F}
+    ports:
+      - "9926:8080"
+    depends_on:
+      analytics-billing-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks: [ saasplug-net ]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: saasplug-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-saasplug}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-saasplug}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------
+  # Database containers
+  # --------------------------------------------------------
+
+  # --------------------------------------------------------
+  # 1. Identity Service DB
+  # --------------------------------------------------------
+  identity-db:
+    image: postgres:16-alpine
+    container_name: saasplug-identity-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: identity_db
+      POSTGRES_USER: identity_user
+      POSTGRES_PASSWORD: identity_pass
+    volumes:
+      - identity_db_data:/var/lib/postgresql/data
+      - ../microservice02-identity/backend/database/identity-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U identity_user -d identity_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------
+  # 2. Charging Points Interface DB
+  # --------------------------------------------------------
+  charging-points-interface-db:
+    image: postgres:16-alpine
+    container_name: saasplug-cpi-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: charging_points_interface_db
+      POSTGRES_USER: cpi_user
+      POSTGRES_PASSWORD: cpi_pass
+    volumes:
+      - cpi_db_data:/var/lib/postgresql/data
+      - ../microservice03-charging-points-interface/backend/database/charging-points-interface-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U cpi_user -d charging_points_interface_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------
+  # 3. Reservation DB
+  # --------------------------------------------------------
+  reservation-db:
+    image: postgres:16-alpine
+    container_name: saasplug-reservation-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: reservation_db
+      POSTGRES_USER: reservation_user
+      POSTGRES_PASSWORD: reservation_pass
+    volumes:
+      - reservation_db_data:/var/lib/postgresql/data
+      - ../microservice05-reservation/backend/database/reservation-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U reservation_user -d reservation_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --------------------------------------------------------
+  # 4. Analytics & Billing DB
+  # --------------------------------------------------------
+  analytics-billing-db:
+    image: postgres:16-alpine
+    container_name: saasplug-analytics-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: analytics_billing_db
+      POSTGRES_USER: analytics_user
+      POSTGRES_PASSWORD: analytics_pass
+    volumes:
+      - analytics_db_data:/var/lib/postgresql/data
+      - ../microservice06-analytics-billing/backend/database/analytics-billing-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [ saasplug-net ]
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U analytics_user -d analytics_billing_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
